@@ -17,6 +17,12 @@
   :root { --bg:#15121C; --card:#211D2A; --card2:#2C2738; --ink:#E8DFF0; --mute:#CCC3D9; --dim:#8E86A0; --line:#4A4456;
           --accent:#D2BCFF; --btn:#7A28FE; --ok:#7ee0a1; --warn:#f5a623; --tabbar:56px; --poster:112px; }
   @media (min-width:700px) { :root { --poster:150px; } }
+  /* An open foldable (iPhone Duo, about 630–670 points wide upright): still the phone's tab bar and short header,
+     which the wide one does not fit, but bigger posters, the full name, and dialogs as cards, not sheets. */
+  @media (min-width:600px) and (max-width:699px) {
+    :root { --poster:132px; }
+    #logo b { display:inline; } #logo img { margin-right:8px; }
+  }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   /* The page never moves sideways (only the rows do): clip, not hidden, so the sticky header keeps working; no
      sideways bounce on iOS when a vertical swipe drifts. */
@@ -265,7 +271,7 @@
   dialog { border:0; border-radius:12px; background:var(--card); color:var(--ink); width:min(620px, 94vw); padding:18px; }
   dialog::backdrop { background:#000b; }
   dialog.sheet { padding:0; overflow:hidden; }
-  @media (max-width:699px) {
+  @media (max-width:599px) {
     dialog { margin:auto 0 0; width:100vw; max-width:100vw; border-radius:14px 14px 0 0; padding-bottom:calc(18px + env(safe-area-inset-bottom)); max-height:88vh; }
     dialog.sheet { padding-bottom:env(safe-area-inset-bottom); }
   }
@@ -278,7 +284,7 @@
   .sheet h2 { font-size:22px; font-weight:800; }
   .sheet .desc { color:#ccc; font-size:14px; margin:8px 0 0; max-height:30vh; overflow:auto; }
   .sheet .acts { margin-top:14px; }
-  .grab { width:40px; height:4px; border-radius:2px; background:#555; margin:8px auto 0; } @media (min-width:700px) { .grab { display:none; } }
+  .grab { width:40px; height:4px; border-radius:2px; background:#555; margin:8px auto 0; } @media (min-width:600px) { .grab { display:none; } }
   #toast { position:fixed; left:50%; bottom:calc(var(--tabbar) + env(safe-area-inset-bottom) + 14px); transform:translateX(-50%); background:#2a2a2a; color:#fff; border-radius:8px; padding:10px 14px;
            display:none; z-index:5; max-width:92vw; box-shadow:0 6px 24px #000a; font-size:14px; }
   @media (min-width:700px) { #toast { bottom:24px; } }
