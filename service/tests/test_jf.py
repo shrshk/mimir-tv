@@ -15,9 +15,10 @@ from mimir_tv.streaming import Streaming
 from mimir_tv.tv import Tvs
 
 MOVIE = "a" * 32
-WEDDING = "b" * 32
+FAMILY = "b" * 32
 HOME = "c" * 32
 CLIP = "d" * 32
+UNMEASURED = "ab" * 16
 BYTES = bytes(range(256)) * 40
 
 
@@ -49,7 +50,7 @@ PERSONS = {
 }
 FILM, LIKE_IT = "4" * 32, "5" * 32
 ITEMS = {
-    MOVIE: item(MOVIE, "Wedding Film 4K", "Video"),
+    MOVIE: item(MOVIE, "Family Film 4K", "Video"),
     EP1: item(EP1, "Pilot", "Episode", SeriesId=SHOW, SeriesName="A Show", ParentIndexNumber=1, IndexNumber=1),
     EP2: item(EP2, "Second", "Episode", SeriesId=SHOW, SeriesName="A Show", ParentIndexNumber=1, IndexNumber=2),
     CLIP: item(CLIP, "Old clip", "Video", container="avi", video="mpeg4", audio="mp3"),
@@ -89,11 +90,21 @@ SEARCHED: list[str] = []  # each search Jellyfin was asked (its term)
 PROGRAMMES: list[dict] = []  # the TV guide's programmes (Jellyfin's Live TV, from an XMLTV source)
 PLAYLISTS: dict[str, dict] = {}  # the user's playlists: id -> {"Name", "items": [item ids, in order]}
 LIVE_ROOT = "/media/tv1-live"  # a provider's live channels (.strm files)
+WATCHED_CHANNELS: list[str] = []  # channels in Jellyfin's resume list, the last watched first (before the films)
 PHONE_APP = {"Id": "phone", "Client": "Jellyfin iOS", "SupportsRemoteControl": True, "PlayableMediaTypes": ["Video"]}
 
 
 def fake(request: httpx.Request) -> httpx.Response:
     p, q = request.url.path, request.url.params
+    if p == f"/Items/{UNMEASURED}/PlaybackInfo" and request.method == "POST":  # Jellyfin probes a .strm's link
+        assert q["userId"] == "u1"
+        ITEMS[UNMEASURED] = item(UNMEASURED, "Stream Film", "Movie")  # and keeps what it found: MP4, H.264/AAC, 60 min
+        return httpx.Response(200, json={"MediaSources": ITEMS[UNMEASURED]["MediaSources"]})
+    if p == "/Items/" + "9" * 32 + "/PlaybackInfo" and request.method == "POST":  # a channel: Jellyfin opens its stream
+        assert q["AutoOpenLiveStream"] == "true"
+        live = "99999999-9999-9999-9999-999999999999"
+        url = f"/videos/{live}/master.m3u8?DeviceId=d&MediaSourceId=ms&VideoCodec=h264&ApiKey=secret-key&LiveStreamId=ls_1"
+        return httpx.Response(200, json={"MediaSources": [{"Id": "ms", "TranscodingUrl": url}], "PlaySessionId": "ps"})
     if p == "/Items" and q.get("IncludeItemTypes") == "Playlist":
         assert q["userId"] == "u1"
         return httpx.Response(
@@ -119,12 +130,12 @@ def fake(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200, json={"Items": [ITEMS[i] | {"PlaylistItemId": f"entry{n}"} for n, i in enumerate(pl["items"])]}
         )
-    if p == "/Library/MediaFolders":
+    if p == "/UserViews":  # the account's own libraries
         return httpx.Response(
             200,
             json={
                 "Items": [
-                    item(WEDDING, "Wedding", "CollectionFolder"),
+                    item(FAMILY, "Family", "CollectionFolder"),
                     ITEMS[HOME],
                     item("e" * 32, "My IPTV", "CollectionFolder"),
                 ]
@@ -191,7 +202,10 @@ def fake(request: httpx.Request) -> httpx.Response:
         started = USER_DATA.get(MOVIE, {}).get("PlaybackPositionTicks", 1)
         return httpx.Response(
             200,
-            json={"Items": [ITEMS[MOVIE] | {"UserData": {"PlaybackPositionTicks": 9_000_000_000}}] if started else []},
+            json={
+                "Items": [ITEMS[i] for i in WATCHED_CHANNELS]
+                + ([ITEMS[MOVIE] | {"UserData": {"PlaybackPositionTicks": 9_000_000_000}}] if started else [])
+            },
         )
     if p == "/Shows/NextUp":
         return httpx.Response(500, text="boom") if NEXT_UP is None else httpx.Response(200, json={"Items": NEXT_UP})
@@ -321,19 +335,18 @@ def setup(tmp_path):
 def test_browse_search_and_pick_how_to_play(tmp_path):
     _, c, _ = setup(tmp_path)
     root = c.get("/api/jf/browse").json()
-    assert [i["title"] for i in root["items"]] == ["Wedding", "Home Videos"]  # a provider's library: in its own section
+    assert [i["title"] for i in root["items"]] == ["Family", "Home Videos"]  # a provider's library: in its own section
     home = c.get("/api/jf/browse", params={"id": HOME}).json()
     assert [(i["title"], i["kind"], i["sub"]) for i in home["items"]] == [
-        ("Wedding Film 4K", "video", "60 min"),
+        ("Family Film 4K", "video", "60 min"),
         ("Old clip", "video", "60 min"),
     ]
-    assert [i["title"] for i in c.get("/api/jf/search", params={"q": "wedding"}).json()] == ["Wedding Film 4K"]
+    assert [i["title"] for i in c.get("/api/jf/search", params={"q": "family"}).json()] == ["Family Film 4K"]
     # Jellyfin's loose matches stay out: every word must be in the name (or the show's name), in any order.
     search = lambda q: [i["title"] for i in c.get("/api/jf/search", params={"q": q}).json()]  # noqa: E731
-    assert search("Pilot: A Show!") == ["Pilot"]
-    assert search("old wedding") == []
-    found = c.get("/api/jf/search", params={"q": "ndtv"}).json()
-    assert [(i["title"], i["kind"], i["sub"]) for i in found] == [("NDTV 24x7", "video", "Live TV")]
+    assert search("Pilot: A Show!") == []  # a show's episode is never a search result (its show is)
+    assert search("old family") == []
+    assert search("ndtv") == []  # a live channel: Live TV's own search finds it, not this one
 
     # Safari plays MP4/H.264 as is; an AVI/MPEG-4 file goes through Jellyfin's HLS conversion.
     src = c.get(f"/api/jf/play/{MOVIE}", follow_redirects=False)  # set by the page inside the tap, then sent on
@@ -366,6 +379,73 @@ def test_passthrough_streams_ranges_and_keeps_the_key_on_the_server(tmp_path):
         assert r.status_code == 404 and b"admin-key" not in r.content, up
 
 
+def test_cast_gives_the_chromecast_a_lan_link_it_plays_and_opens_only_that_title(tmp_path, monkeypatch):
+    _, c, _ = setup(tmp_path)
+    assert c.get(f"/cast/Videos/{MOVIE}/stream", params={"static": "true"}).status_code == 404  # not cast yet
+    cast = c.post("/api/jf/cast", json={"id": MOVIE}).json()
+    # The Chromecast is not on the tailnet: the link is on the LAN name. MP4 with H.264/AAC goes as it is.
+    assert cast["url"].startswith(f"https://lan.example/cast/Videos/{MOVIE}/stream?static=true")
+    assert (cast["type"], cast["title"]) == ("video/mp4", "Family Film 4K")
+    assert cast["art"] == f"https://lan.example/cast/Items/{MOVIE}/Images/Primary"
+    # The receiver is a page from another origin: it needs CORS, and asks first for its Range header.
+    got = c.get(
+        cast["url"].removeprefix("https://lan.example"), headers={"Range": "bytes=0-9", "Origin": "https://r.example"}
+    )
+    assert got.status_code == 206 and got.content == BYTES[:10] and got.headers["access-control-allow-origin"] == "*"
+    pre = c.options(
+        f"/cast/Videos/{MOVIE}/stream",
+        headers={
+            "Origin": "https://r.example",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "range",
+        },
+    )
+    assert pre.status_code == 204 and "range" in pre.headers["access-control-allow-headers"].lower()
+    assert c.get(cast["art"].removeprefix("https://lan.example")).content == b"jpg"
+    # Anything else goes through Jellyfin's HLS as H.264/AAC in .ts segments, which the standard receiver plays.
+    clip = c.post("/api/jf/cast", json={"id": CLIP}).json()
+    assert clip["type"] == "application/x-mpegURL"
+    assert f"/cast/Videos/{CLIP}/master.m3u8?" in clip["url"] and "SegmentContainer=ts" in clip["url"]
+    # Only what was cast opens; /jf/ (for the page itself) stays without CORS; no climbing out.
+    assert c.get(f"/cast/Items/{EP1}/Images/Primary").status_code == 404
+    assert "access-control-allow-origin" not in c.get(f"/jf/Items/{MOVIE}/Images/Primary").headers
+    r = c.get(f"/cast/Videos/{MOVIE}/%2e%2e/%2e%2e/Auth/Keys")
+    assert r.status_code == 404 and b"admin-key" not in r.content
+    assert c.post("/api/jf/cast", json={"id": HOME}).status_code == 400
+    # It closes again after six hours.
+    later = time.monotonic() + 6 * 3600 + 1
+    monkeypatch.setattr("mimir_tv.jf_routes.time.monotonic", lambda: later)
+    assert c.get(f"/cast/Items/{MOVIE}/Images/Primary").status_code == 404
+
+
+def test_a_stream_film_jellyfin_never_probed_plays_with_its_length_so_it_seeks(tmp_path, monkeypatch):
+    # A .strm film: Jellyfin knows neither its length nor its streams. Its HLS of it would be a live (EVENT)
+    # playlist, which the player cannot seek. Play has Jellyfin probe it first, then plays the file as it is.
+    unprobed = item(UNMEASURED, "Stream Film", "Movie", container="strm") | {"RunTimeTicks": None}
+    unprobed["MediaSources"][0]["MediaStreams"] = []
+    monkeypatch.setitem(ITEMS, UNMEASURED, unprobed)
+    _, c, _ = setup(tmp_path)
+    loc = c.get(f"/api/jf/play/{UNMEASURED}", follow_redirects=False).headers["location"]
+    assert loc.startswith(f"/jf/Videos/{UNMEASURED}/stream?static=true")
+    monkeypatch.setitem(ITEMS, UNMEASURED, unprobed)
+    assert c.post("/api/jf/cast", json={"id": UNMEASURED}).json()["type"] == "video/mp4"
+
+
+def test_a_live_channel_plays_through_the_live_stream_jellyfin_opens_for_it(tmp_path):
+    _, c, _ = setup(tmp_path)
+    ch = "9" * 32
+    # Jellyfin's HLS of the tuner's stream (H.264/AAC), under /jf/, which adds the key on the Air: none in the link.
+    loc = c.get(f"/api/jf/play/{ch}", follow_redirects=False).headers["location"]
+    assert loc.startswith(f"/jf/Videos/{ch}/master.m3u8?") and "LiveStreamId=ls_1" in loc
+    assert "secret-key" not in loc and "ApiKey" not in loc
+    # A channel casts the same way, on the LAN name.
+    cast = c.post("/api/jf/cast", json={"id": ch}).json()
+    assert (
+        cast["url"].startswith(f"https://lan.example/cast/Videos/{ch}/master.m3u8?") and "secret-key" not in cast["url"]
+    )
+    assert cast["type"] == "application/x-mpegURL"
+
+
 def test_the_iphones_jellyfin_app_and_ids_for_its_links(tmp_path):
     _, c, _ = setup(tmp_path)
     # Swiftfin unless Settings say otherwise; its links need the server and the administrator (not the first user).
@@ -383,7 +463,7 @@ def test_tv_plays_in_jellyfins_tv_app_not_the_phone(tmp_path, monkeypatch):
     slept = []
     monkeypatch.setattr("mimir_tv.jellyfin.time.sleep", slept.append)
     _, c, sent = setup(tmp_path)
-    assert c.post("/api/jf/tv", json={"id": MOVIE}).json() == {"playing": "Wedding Film 4K"}
+    assert c.post("/api/jf/tv", json={"id": MOVIE}).json() == {"playing": "Family Film 4K"}
     assert slept == []  # the app was already open: no waiting
     assert PLAYED == [("tv", {"playCommand": "PlayNow", "itemIds": MOVIE})]
     assert sent == []  # not Kodi
@@ -394,7 +474,7 @@ def test_tv_plays_in_wholphin_the_jellyfin_tv_app_in_use(tmp_path, monkeypatch):
     monkeypatch.setattr("tests.test_jf.SESSIONS", [PHONE_APP, wholphin])
     monkeypatch.setattr("tests.test_jf.PLAYED", [])
     _, c, _ = setup(tmp_path)
-    assert c.post("/api/jf/tv", json={"id": MOVIE}).json() == {"playing": "Wedding Film 4K"}
+    assert c.post("/api/jf/tv", json={"id": MOVIE}).json() == {"playing": "Family Film 4K"}
     assert PLAYED == [("wholphin", {"playCommand": "PlayNow", "itemIds": MOVIE})]
 
 
@@ -420,7 +500,7 @@ def test_tv_opens_the_jellyfin_app_when_it_is_closed_and_waits_for_it(tmp_path, 
     c = TestClient(create_app(jf, tmp_path / "picks", router(jf, None, "https://lan.example", open_app)))
     slept = []
     monkeypatch.setattr("mimir_tv.jellyfin.time.sleep", slept.append)
-    assert c.post("/api/jf/tv", json={"id": MOVIE}).json() == {"playing": "Wedding Film 4K"}
+    assert c.post("/api/jf/tv", json={"id": MOVIE}).json() == {"playing": "Family Film 4K"}
     assert opened == [1] and [p[0] for p in PLAYED] == ["tv"]
     # The app connects before it is ready to play ("no playable items"): a moment to settle before the command.
     assert slept[-1] >= 2
@@ -466,7 +546,7 @@ def test_tv_plays_in_wholphin_by_its_intent_from_where_it_was_left(tmp_path, mon
         create_app(jf, tmp_path / "picks", router(jf, None, "https://lan.example", lambda: False, play_app=play_app))
     )
     monkeypatch.setattr("mimir_tv.jellyfin.time.sleep", lambda s: None)
-    assert c.post("/api/jf/tv", json={"id": MOVIE}).json() == {"playing": "Wedding Film 4K"}
+    assert c.post("/api/jf/tv", json={"id": MOVIE}).json() == {"playing": "Family Film 4K"}
     assert started == [(MOVIE, 270_000)] and PLAYED == []  # 4 min 30 s in, and no remote command
     installed[0] = False  # no Wholphin: Jellyfin's own app gets the remote command
     assert c.post("/api/jf/tv", json={"id": MOVIE}).status_code == 200
@@ -519,7 +599,7 @@ def test_jellyfin_on_the_iphone_starts_playing_in_swiftfin(tmp_path, monkeypatch
         lambda s: slept.append(s) or sessions.append(swiftfin | {"LastActivityDate": now}),
     )
     _, c, _ = setup(tmp_path)
-    assert c.post("/api/jf/phone", json={"id": MOVIE}).json() == {"playing": "Wedding Film 4K"}
+    assert c.post("/api/jf/phone", json={"id": MOVIE}).json() == {"playing": "Family Film 4K"}
     assert len(slept) == 1  # waited for the app to come up
     assert PLAYED == [("iphone", {"playCommand": "PlayNow", "itemIds": MOVIE})]  # not the idle iPad, not the TV
     assert c.post("/api/jf/phone", json={"id": HOME}).status_code == 400  # a folder only opens
@@ -527,7 +607,7 @@ def test_jellyfin_on_the_iphone_starts_playing_in_swiftfin(tmp_path, monkeypatch
 
 def test_kodi_and_the_lan_stream_it_fetches(tmp_path):
     jf, c, sent = setup(tmp_path)
-    assert c.post("/api/jf/kodi", json={"id": MOVIE}).json() == {"playing": "Wedding Film 4K"}
+    assert c.post("/api/jf/kodi", json={"id": MOVIE}).json() == {"playing": "Family Film 4K"}
     assert f'"file":"https://lan.example/jf/{MOVIE}"' in sent[0] and "secret-key" not in sent[0]
 
     server = start_resolver(None, 0, "127.0.0.1", jf=jf)
@@ -593,14 +673,14 @@ def test_home_rows_continue_watching_next_up_and_new_episodes(tmp_path, monkeypa
     monkeypatch.setitem(ITEMS, "s2", item("s2", "Bigg Boss", "Series"))
     _, c, _ = setup(tmp_path)
     rows = c.get("/api/jf/home").json()
-    assert [(i["title"], i["progress"]) for i in rows["resume"]] == [("Wedding Film 4K", 25)]
-    assert [(i["title"], i["sub"]) for i in rows["next_up"]] == [("Episode 5", "The Traitors (Telugu) · S01E05")]
-    assert (rows["next_up"][0]["show"], rows["next_up"][0]["show_title"]) == ("jf:s1", "The Traitors (Telugu)")
-    # Watched but not on My list (or taken off it): its new episodes stay out; Next up still has it.
-    assert rows["new"] == []
+    assert [(i["title"], i["progress"]) for i in rows["resume"]] == [("Family Film 4K", 25)]
+    # Watched but neither on My list nor in Continue watching (user, 2026-12-05): out of Next up and New episodes.
+    assert rows["next_up"] == [] and rows["new"] == []
     USER_DATA["s1"] = {"IsFavorite": True}
     USER_DATA["s2"] = {"IsFavorite": True}
     rows = c.get("/api/jf/home").json()
+    assert [(i["title"], i["sub"]) for i in rows["next_up"]] == [("Episode 5", "The Traitors (Telugu) · S01E05")]
+    assert (rows["next_up"][0]["show"], rows["next_up"][0]["show_title"]) == ("jf:s1", "The Traitors (Telugu)")
     # One card a show, the one with the newest episode first: its first unwatched new episode, and how many there
     # are (Episode 9 is watched); a show with one new episode needs no count.
     assert [(i["title"], i.get("new")) for i in rows["new"]] == [("Episode 7", 2), ("Day 1", None)]
@@ -617,11 +697,11 @@ def test_home_rows_continue_watching_next_up_and_new_episodes(tmp_path, monkeypa
 
 def test_my_list_titles_in_the_library_are_jellyfin_favourites(tmp_path):
     _, c, _ = setup(tmp_path)
-    assert c.post("/api/jf/list", json={"id": MOVIE}).json() == {"added": ["Wedding Film 4K"], "already": []}
+    assert c.post("/api/jf/list", json={"id": MOVIE}).json() == {"added": ["Family Film 4K"], "already": []}
     assert USER_DATA[MOVIE]["IsFavorite"]  # every Jellyfin app shows it, and the recommendations read it
-    assert c.post("/api/jf/list", json={"id": MOVIE}).json() == {"added": [], "already": ["Wedding Film 4K"]}
+    assert c.post("/api/jf/list", json={"id": MOVIE}).json() == {"added": [], "already": ["Family Film 4K"]}
     listed = c.get("/api/jf/list").json()
-    assert [(i["title"], i["id"], i["kind"]) for i in listed] == [("Wedding Film 4K", MOVIE, "video")]
+    assert [(i["title"], i["id"], i["kind"]) for i in listed] == [("Family Film 4K", MOVIE, "video")]
     assert listed[0]["thumb"].startswith("/jf/Items/")  # shown and played through mimir-tv, as anywhere else
     USER_DATA[EP1] = {"IsFavorite": True}  # made a favourite in a Jellyfin app: on My list too
     assert {i["id"] for i in c.get("/api/jf/list").json()} == {MOVIE, EP1}
@@ -654,9 +734,9 @@ def test_live_channels_on_my_list_are_favourite_live_tv_channels(tmp_path, monke
     listed = c.get("/api/jf/list").json()
     assert sorted((i["title"], i["type"], i["live"]) for i in listed) == [
         ("ESPN 2 4K", "TvChannel", True),
+        ("Family Film 4K", "Video", False),
         ("NEWS 24", "TvChannel", True),
         ("Sports 1", "Video", True),
-        ("Wedding Film 4K", "Video", False),
     ]
     assert USER_DATA[espn_tv]["IsFavorite"] and not USER_DATA[sports]["IsFavorite"]
     assert PLAYLISTS["pl1"]["items"] == [sports]
@@ -880,9 +960,12 @@ def test_search_is_wholphins_a_group_per_kind_closest_names_first_and_spelling_s
         "2c" * 16: ("Dark", "Series"),
         "2d" * 16: ("Darkwing Duck", "Series"),
         "2e" * 16: ("Into the Dark", "Series"),
-        "2f" * 16: ("Dark Shows", "BoxSet"),  # a collection
-        "3a" * 16: ("Telugu News", "TvChannel"),
+        "2f" * 16: ("Dark Shows", "BoxSet"),  # a collection: not in search
+        "3a" * 16: ("Telugu News", "Movie"),
         "3b" * 16: ("Dark Folder", "Folder"),  # a live channel's own folder (its .strm is the Video): not a row
+        "3c" * 16: ("Dark Night", "Episode"),  # a show's episode: not in search
+        "3d" * 16: ("Dark Channel", "TvChannel"),  # Live TV's own search finds channels
+        "3e" * 16: ("Dark Family Film", "Video"),  # a home video counts as a movie
     }
     for id_, (name, kind) in names.items():
         monkeypatch.setitem(ITEMS, id_, item(id_, name, kind))
@@ -891,17 +974,17 @@ def test_search_is_wholphins_a_group_per_kind_closest_names_first_and_spelling_s
     def search(q):
         return [(i["type"], i["title"]) for i in c.get("/api/jf/search", params={"q": q}).json()]
 
-    # Movies, then shows, then the other kinds (Wholphin's rows), each closest first: the exact name, then a name
-    # starting with it, then a word starting with it, then anywhere in a word.
+    # Movies (a home video among them), then shows, each closest first: the exact name, then a name starting with it,
+    # then a word starting with it, then anywhere in a word. No episodes, collections or channels.
     assert search("dark") == [
         ("Movie", "Dark Waters"),
+        ("Video", "Dark Family Film"),
         ("Movie", "The Dark Knight"),
         ("Series", "Dark"),
         ("Series", "Darkwing Duck"),
         ("Series", "Into the Dark"),
-        ("BoxSet", "Dark Shows"),
     ]
-    assert search("telgu news") == [("TvChannel", "Telugu News")]  # a letter left out, as Jellyfin forgives
+    assert search("telgu news") == [("Movie", "Telugu News")]  # a letter left out, as Jellyfin forgives
     # One Jellyfin search a query, sorted into rows here: a search a kind (eight at once) piled up in a slow search
     # index until Jellyfin stopped answering anything.
     SEARCHED.clear()
@@ -1019,6 +1102,15 @@ def test_live_tvs_channels_come_in_the_tuners_groups_favourites_first_with_their
     )
     _, c, _ = setup(tmp_path)
     USER_DATA[star] = {"IsFavorite": True}
+
+    # Channels watched are Live TV's own Continue watching (the last first), not Home's, which keeps the films.
+    monkeypatch.setattr("tests.test_jf.WATCHED_CHANNELS", [aaj, "9" * 32])
+    assert [x["name"] for x in c.get("/api/jf/channels", params={"recent": "true"}).json()["channels"]] == [
+        "AAJ TAK",
+        "NDTV 24x7",
+    ]
+    assert [x["title"] for x in c.get("/api/jf/home").json()["resume"]] == ["Family Film 4K"]
+    monkeypatch.setattr("tests.test_jf.WATCHED_CHANNELS", [])
 
     live = c.get("/api/jf/channels").json()
     assert live["groups"] == [
@@ -1142,3 +1234,26 @@ def test_a_title_comes_off_continue_watching(tmp_path):
     assert c.get("/api/jf/home").json()["resume"] == []
     assert USER_DATA[MOVIE]["Played"] is False  # not marked watched: only where it was left is forgotten
     assert c.delete("/api/jf/resume/../Users").status_code in (404, 422)
+
+
+def test_a_show_taken_off_continue_watching_leaves_next_up_until_it_is_played_again(tmp_path, monkeypatch):
+    _, c, _ = setup(tmp_path)
+    monkeypatch.setattr("tests.test_jf.NEXT_UP", [ITEMS[EP2]])
+    assert c.get("/api/jf/home").json()["next_up"] == []  # the show is in neither Continue watching nor My list
+    monkeypatch.setattr("tests.test_jf.WATCHED_CHANNELS", [EP1])  # its first episode in Continue watching
+    assert [i["id"] for i in c.get("/api/jf/home").json()["next_up"]] == [EP2]
+    assert c.delete(f"/api/jf/resume/{EP1}").status_code == 204  # an episode of the show
+    assert c.get("/api/jf/home").json()["next_up"] == []
+    assert c.get(f"/api/jf/play/{EP2}", follow_redirects=False).status_code == 302  # watched again: back on Next up
+    assert [i["id"] for i in c.get("/api/jf/home").json()["next_up"]] == [EP2]
+
+
+def test_a_show_on_my_list_not_started_yet_is_on_next_up_with_its_first_episode(tmp_path, monkeypatch):
+    monkeypatch.setitem(ITEMS, SHOW, item(SHOW, "A Show", "Series"))
+    _, c, _ = setup(tmp_path)
+    monkeypatch.setattr("tests.test_jf.NEXT_UP", [])  # Jellyfin's Next up has only shows with an episode played
+    assert c.get("/api/jf/home").json()["next_up"] == []
+    USER_DATA[SHOW] = {"IsFavorite": True}
+    assert [i["id"] for i in c.get("/api/jf/home").json()["next_up"]] == [EP1]
+    USER_DATA[EP1] = {"Played": True}  # watched elsewhere before Jellyfin's Next up has caught up: the next one
+    assert [i["id"] for i in c.get("/api/jf/home").json()["next_up"]] == [EP2]

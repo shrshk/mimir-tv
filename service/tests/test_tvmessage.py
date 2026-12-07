@@ -19,11 +19,25 @@ def clients(overlay):
     app = FastAPI()
     app.include_router(router(overlay))
     phone = TestClient(app, client=("127.0.0.1", 5000), headers={"X-Forwarded-For": "100.64.0.2"})  # via Caddy
-    lan = TestClient(app, client=("127.0.0.1", 5000), headers={"X-Forwarded-For": "192.0.2.30"})
+    lan = TestClient(app, client=("127.0.0.1", 5000), headers={"X-Forwarded-For": "192.0.2.30"})  # not a home address
     return phone, lan
 
 
-def test_only_tailnet_devices_can_send_and_the_tv_gets_what_was_sent():
+def test_the_app_on_the_home_wifi_can_send_and_nobody_outside_can():
+    overlay = Overlay(clock=Clock())
+    app = FastAPI()
+    app.include_router(router(overlay))
+    home = TestClient(app, client=("127.0.0.1", 5000), headers={"X-Forwarded-For": "192.168.1.30"})
+    v6 = TestClient(app, client=("127.0.0.1", 5000), headers={"X-Forwarded-For": "fd12:3456::30"})
+    direct = TestClient(app, client=("127.0.0.1", 5000))  # no Caddy in front: not a phone
+    clear = {"message": {"kind": "clear"}}
+    assert home.post("/api/tv/send", json=clear).status_code == 202
+    assert v6.post("/api/tv/send", json=clear).status_code == 202
+    assert direct.post("/api/tv/send", json=clear).status_code == 403
+    assert home.post("/api/tv/photo", content=b"\xff\xd8", headers={"Content-Type": "image/jpeg"}).status_code == 202
+
+
+def test_only_your_devices_can_send_and_the_tv_gets_what_was_sent():
     overlay = Overlay(clock=Clock())
     phone, lan = clients(overlay)
     tv = overlay.listen()
@@ -86,6 +100,10 @@ def test_a_photo_is_fetched_once_and_never_kept():
     first = lan.get(url)
     assert first.content == b"\xff\xd8jpg" and first.headers["content-type"] == "image/jpeg"
     assert lan.get(url).status_code == 404  # gone once the TV has it
+    # The iPhone app sends its photo as it is: HEIC, up to 48 MP (the TV decodes and scales it).
+    big = b"\x00\x00\x00\x18ftypheic" + b"0" * (8 * 1024 * 1024)
+    assert phone.post("/api/tv/photo", content=big, headers={"Content-Type": "image/heic"}).status_code == 202
+    assert lan.get(tv.get_nowait()["url"]).headers["content-type"] == "image/heic"
     phone.post("/api/tv/photo", content=b"late", headers={"Content-Type": "image/png"})
     clock.t += PHOTO_FOR
     assert lan.get(tv.get_nowait()["url"]).status_code == 404  # nobody fetched it in time
@@ -124,3 +142,13 @@ def test_a_stroke_carries_the_pads_shape_and_how_long_the_tv_keeps_it():
     assert tv.get_nowait() == old
     for bad in ({"aspect": 9}, {"aspect": 0}, {"hold": -1}, {"hold": 7200}):
         assert phone.post("/api/tv/send", json={"message": stroke | bad}).status_code == 422
+
+
+def test_the_phone_learns_whether_the_tv_can_draw_yet():
+    for answer in (True, False, None):
+        app = FastAPI()
+        app.include_router(router(Overlay(clock=Clock()), lambda answer=answer: answer))
+        phone = TestClient(app, client=("127.0.0.1", 5000), headers={"X-Forwarded-For": "100.64.0.2"})
+        assert phone.get("/api/tv/overlay").json() == {"ready": answer}
+    outside = TestClient(app, client=("127.0.0.1", 5000), headers={"X-Forwarded-For": "192.0.2.30"})
+    assert outside.get("/api/tv/overlay").status_code == 403

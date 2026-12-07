@@ -21,12 +21,20 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
+import httpx
 import uvicorn
 from jobkit import Jobs
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
+from mimir_tv.alerts import SHOW_CHECK, ShowHealth, check_shows
+from mimir_tv.alerts import router as alerts_router
+from mimir_tv.castdoor import CastLinks
+from mimir_tv.friends import Invites, Tailscale
+from mimir_tv.friends import router as friends_router
+from mimir_tv.tvlink import TvLink, account
+from mimir_tv.tvlink import router as tvlink_router
 from mimir_tv.jellyfin import Jellyfin, JellyfinError
 from mimir_tv.jf_routes import router as jf_router
 from mimir_tv.kodi import Kodi
@@ -52,6 +60,7 @@ from mimir_tv.providers import Providers
 from mimir_tv.providers import router as providers_router
 from mimir_tv.vault import Vault
 from mimir_tv.mylist import ListDates
+from mimir_tv import profiles
 from mimir_tv.wizard import allowed
 from mimir_tv.into import router as into_router
 from mimir_tv.wizard import router as wizard_router
@@ -98,10 +107,16 @@ def create_app(
     connectors: dict | None = None,
     other_paths: Callable | None = None,
     hosts: list[str] | None = None,
+    sessions: profiles.Sessions | None = None,
+    private: Callable[[], set[str]] = set,
+    signed_out: Callable[[str], None] = lambda user_id: None,
+    tv_apps: TvLink | None = None,
 ) -> FastAPI:
     """other_paths(path, request): answers a GET for a path nothing here uses (the provider plugins' own paths), or
-    None for a 404. hosts: the names it is reached by besides addresses, .local and tailnet names (None: any)."""
+    None for a 404. hosts: the names it is reached by besides addresses, .local and tailnet names (None: any).
+    sessions: friends' sign-ins (profiles.py); without it the friend door answers nothing."""
     app = FastAPI(title="mimir-tv")
+    app.middleware("http")(profiles.door(sessions, jf.visible))
 
     @app.middleware("http")
     async def same_site(request: Request, call_next):
@@ -120,12 +135,26 @@ def create_app(
 
     for r in routers:
         app.include_router(r)
+    if sessions is not None:
+        app.include_router(profiles.router(jf, sessions, private, signed_out))
+    if tv_apps is not None:
+        app.include_router(tvlink_router(tv_apps, sessions, jf))
 
     @app.get("/api/connectors")
     def which():
         """What is set up here (providers, Kodi, the TV): the page leaves out what is not. A callable value is read
-        on each call (providers added on the Settings page show at once)."""
-        return {k: v() if callable(v) else v for k, v in (connectors or {}).items()}
+        on each call (providers added on the Settings page show at once). A friend has none of them, only the Jellyfin
+        apps open on their own TVs (their Cast list)."""
+        apps = tv_apps.names(account()) if tv_apps else []
+        if profiles.friend():
+            try:
+                return {"tvs": sorted({*apps, *jf.tv_names()})}
+            except JellyfinError:
+                return {"tvs": apps}
+        found = {k: v() if callable(v) else v for k, v in (connectors or {}).items()}
+        if apps:  # the house's mimir tv apps listening now, beside the TVs in Settings
+            found["tvs"] = [*(found.get("tvs") or []), *(a for a in apps if a not in (found.get("tvs") or []))]
+        return found
 
     def call(fn, *args):
         try:
@@ -399,6 +428,13 @@ def main() -> None:
     play_app = (lambda item_id, ms, tv="": tv_answer(lambda: tvs.get(tv).play_in_wholphin(item_id, ms))) if tv else None
     # Provider plugins (catalog.py): the ones in Settings whose plugin is installed.
     catalogs = Catalogs(config, vault, data)
+    # A friend's casts to a plain Chromecast: links the cast door (castdoor.py, its own process) answers.
+    cast_links = CastLinks(data / "mimir-tv.db")
+    # The mimir tv apps on TVs (tvlink.py): Play on TV goes to them first.
+    tv_apps = TvLink()
+    # Friends' sign-ins (profiles.py) and the owner's admin for their accounts and invites (friends.py).
+    sessions = profiles.Sessions(data / "mimir-tv.db")
+    private = lambda: set(settings.load(config)["private_libraries"])  # noqa: E731
     # My list: the Jellyfin favourites, newest first (when each went on it is kept here).
     routers = [
         jf_router(
@@ -413,6 +449,12 @@ def main() -> None:
             tvs=tvs,
             live_roots=lambda: [str(roots(media_root, entry["id"])["live"]) for entry, _ in catalogs.all()],
             runtime=lambda tmdb_id: streaming.runtime(tmdb_id),  # made below; asked only when a page opens
+            direct=lambda link: provider_link(link, port),
+            cast_links=cast_links,
+            cast_door=lambda: settings.load(config)["cast_door"],
+            tv_apps=tv_apps,
+            open_mimir=lambda host: tvs.get(host).open_mimir_tv(),
+            friend_base=lambda: settings.load(config)["friends_address"],
         )
     ]
     # Where titles stream, filtered to the house's apps: TMDB, with its API Read Access Token (from your password manager) in
@@ -451,11 +493,43 @@ def main() -> None:
     taste = Taste(data / "mimir-tv.db", recs, jf if key_file.exists() else None)
     routers += [recs_router(recs), taste_router(taste)]
     # Messages to the TV (a doodle or a photo): memory only; the TV app's overlay starts over ADB when one comes.
-    routers.append(tvmessage_router(Overlay(wake=tv_try(tv.open_overlay) if tv else None)))
+    overlay_seen: dict[str, tuple[float, bool]] = {}  # the default TV's answer, for 5 minutes
+
+    def overlay_ready() -> bool | None:
+        """Whether the default TV has the overlay app; None when there's no TV or it didn't answer (not kept)."""
+        if not tv:
+            return None
+        hit = overlay_seen.get("tv")
+        if hit and hit[0] > time.monotonic():
+            return hit[1]
+        try:
+            found = tvs.get().has_overlay()
+        except TvError:
+            return None
+        overlay_seen["tv"] = (time.monotonic() + 300, found)
+        return found
+
+    routers.append(tvmessage_router(Overlay(wake=tv_try(tv.open_overlay) if tv else None), overlay_ready))
     # Each run is recorded in mimir-tv's own database (jobkit); the jobs page reads GET /api/jobs.
     jobs = Jobs(data / "mimir-tv.db", "mimir-tv")
     routers.append(app_jobs.router(jobs))
     start_backups(jobs, data, config)
+    # What needs a person (the app's Alerts): failing jobs, a media folder mimir-tv cannot use, shows that no longer play.
+    health = ShowHealth(data / "mimir-tv.db")
+    routers.append(alerts_router(jobs.report, media_root, health))
+    # The owner's admin for friends (the app's Settings > Friends): accounts, libraries, titles, invites.
+    routers.append(
+        friends_router(
+            jf,
+            sessions,
+            cast_links,
+            Invites(data / "mimir-tv.db"),
+            private,
+            address=lambda: settings.load(config)["friends_address"],
+            app_link=lambda: settings.load(config)["app_link"],
+            tailscale=Tailscale(config / "tailscale-api-token", lambda: settings.load(config)["tailscale_device"]),
+        )
+    )
     # The MCP endpoint for an assistant (OpenClaw), behind its own token (D8).
     routers.append(
         mcp_router(mcp_token(config / "mcp-token"), (lambda name="": tvs.get(tvs.host(name)).now()) if tv else None)
@@ -476,7 +550,7 @@ def main() -> None:
     routers.append(
         catalog_router(catalogs, jf, kodi, media_root, resolver, data / "thumbs", open_app, play_app=play_app, tvs=tvs)
     )
-    start_provider_jobs(jobs, catalogs, jf, media_root, resolver, streaming)
+    start_provider_jobs(jobs, catalogs, jf, media_root, resolver, streaming, health)
     connectors = {
         "providers": lambda: listing(catalogs),
         "kodi": kodi is not None,
@@ -485,10 +559,33 @@ def main() -> None:
     }
     names = [*cfg["hosts"], urlsplit(resolver).hostname or ""]  # the TV reaches this app by the resolver's name
     app = create_app(
-        jf, picks, *routers, connectors=connectors, other_paths=plugin_paths(catalogs, resolver), hosts=names
+        jf,
+        picks,
+        *routers,
+        connectors=connectors,
+        other_paths=plugin_paths(catalogs, resolver),
+        hosts=names,
+        sessions=sessions,
+        private=private,
+        signed_out=cast_links.end,  # a friend who signs out: their cast links end
+        tv_apps=tv_apps,
     )
     # No access log: query strings carry signed links and, for a plugin's own API, its login.
     uvicorn.run(app, host=cfg["host"], port=cfg["port"], access_log=False)
+
+
+def provider_link(link: str, port: int) -> str | None:
+    """A .strm file's resolver link → where the resolver sends a player at home: the provider's freshly signed link
+    (its links play from any network; checked 2026-12-06). None when it doesn't redirect."""
+    parts = urlsplit(link)
+    if parts.path != "/play":
+        return None
+    try:
+        r = httpx.get(f"http://127.0.0.1:{port}/play?{parts.query}", timeout=30, follow_redirects=False)
+    except httpx.HTTPError:
+        return None
+    where = r.headers.get("location", "")
+    return where if r.status_code in (301, 302, 303, 307, 308) and where.startswith("https://") else None
 
 
 def mcp_token(path: Path) -> str:
@@ -524,7 +621,15 @@ def tv_try(fn):
     return run
 
 
-def start_provider_jobs(jobs: Jobs, catalogs: Catalogs, jf, media_root: Path, resolver: str, streaming=None) -> None:
+def start_provider_jobs(
+    jobs: Jobs,
+    catalogs: Catalogs,
+    jf,
+    media_root: Path,
+    resolver: str,
+    streaming=None,
+    health: ShowHealth | None = None,
+) -> None:
     """Hourly: new episodes of followed shows (from the second hour), and each provider's own jobs when
     they are due (from the start), unless a job is paused on the jobs page."""
     app_jobs.define(jobs)
@@ -555,6 +660,21 @@ def start_provider_jobs(jobs: Jobs, catalogs: Catalogs, jf, media_root: Path, re
         jobs.register(app_jobs.ON_MY_APPS, on_my_apps)
     last_apps = [0.0]
 
+    def show_check():
+        if health is None:
+            return
+        try:
+            with jobs.run(SHOW_CHECK) as run:
+                shows = [(entry["id"], roots(media_root, entry["id"])["shows"]) for entry, _ in catalogs.all()]
+                dead = check_shows(shows, health)
+                run.summary = f"{dead} show{'s' if dead != 1 else ''} not playing"
+        except OSError as e:  # recorded as failed (an alert after two days); tried again tomorrow
+            print("show check failed:", e)
+
+    jobs.define(SHOW_CHECK, "Show check: plays a few episodes of each followed show", "daily")
+    jobs.register(SHOW_CHECK, show_check)
+    last_check = [0.0]
+
     def hourly():
         first = True
         while True:
@@ -572,6 +692,9 @@ def start_provider_jobs(jobs: Jobs, catalogs: Catalogs, jf, media_root: Path, re
             ):
                 last_apps[0] = time.time()
                 on_my_apps()
+            if not first and time.time() - last_check[0] > 23 * 3600 and not jobs.paused(SHOW_CHECK):
+                last_check[0] = time.time()
+                show_check()
             first = False
             time.sleep(3600)
 

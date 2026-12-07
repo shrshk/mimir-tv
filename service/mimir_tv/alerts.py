@@ -1,0 +1,174 @@
+"""What needs a person's attention, for the app's Alerts page (GET /api/alerts). Worked out when asked, so an alert
+goes away by itself once the cause is fixed:
+
+- a job that failed FAILING_AFTER times in a row (jobkit counts them), unless it is paused;
+- the media folder mimir-tv cannot read and write (macOS privacy settings, a drive gone);
+- a followed show whose sampled episodes all fail to play (the source moved or dropped them): the daily show check.
+
+Signed links never appear in an alert (the same rule as the log)."""
+
+import re
+import sqlite3
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+from fastapi import APIRouter
+
+from mimir_tv.strm import followed
+
+FAILING_AFTER = 2
+SAMPLE = 3  # episodes played a show, from its first, middle and last files
+SHOW_CHECK = "show-check"
+LINK = re.compile(r"\S+://\S+")
+PROBE = ".mimir-tv-check"
+
+
+def plain(error: str) -> str:
+    """A job's error as a person can act on it."""
+    if "Operation not permitted" in error and "/Documents/" in error:
+        return (
+            "macOS is blocking mimir-tv from the media folder in Documents. On the server Mac: System Settings → "
+            "Privacy & Security → Files and Folders → python3.12 → turn on Documents Folder."
+        )
+    if "Operation not permitted" in error and "/Volumes/" in error:
+        return "macOS is blocking mimir-tv from the external drive (Privacy & Security → Files and Folders)."
+    return LINK.sub("<link>", error)[:200]
+
+
+def job_alerts(report: Iterable[dict]) -> list[dict]:
+    out = []
+    for j in report:
+        if j.get("paused") or (j.get("failures_in_a_row") or 0) < FAILING_AFTER:
+            continue
+        last = j.get("last") or {}
+        out.append(
+            {
+                "id": f"job:{j['name']}",
+                "kind": "job",
+                "title": f"{j['description'].split(':')[0]} has failed {j['failures_in_a_row']} times in a row",
+                "detail": plain(last.get("error") or ""),
+                "since": j.get("last_ok") or "",
+            }
+        )
+    return out
+
+
+def media_alert(media_root: Path) -> dict | None:
+    """None when mimir-tv can write and read back a small file in the media folder."""
+    probe = media_root / PROBE
+    try:
+        probe.write_text("ok")
+        probe.read_text()
+        probe.unlink()
+        return None
+    except OSError as e:
+        return {
+            "id": "media",
+            "kind": "setup",
+            "title": "mimir-tv can't use the media folder",
+            "detail": plain(f"{e.strerror}: {media_root}/"),
+            "since": "",
+        }
+
+
+class ShowHealth:
+    """The daily show check's last result for each followed show, in mimir-tv's database."""
+
+    def __init__(self, db: Path):
+        self.db = db
+        with sqlite3.connect(db) as c:
+            c.execute(
+                "CREATE TABLE IF NOT EXISTS show_health (provider TEXT, show TEXT, checked INTEGER, failed INTEGER, "
+                "at TEXT, failing_since TEXT, PRIMARY KEY (provider, show))"
+            )
+
+    def record(self, provider: str, show: str, checked: int, failed: int) -> None:
+        now = datetime.now(UTC).isoformat(timespec="seconds")
+        dead = checked > 0 and failed == checked
+        with sqlite3.connect(self.db) as c:
+            row = c.execute(
+                "SELECT failing_since FROM show_health WHERE provider = ? AND show = ?", (provider, show)
+            ).fetchone()
+            since = (row[0] or now) if dead and row else (now if dead else "")
+            c.execute(
+                "INSERT OR REPLACE INTO show_health VALUES (?, ?, ?, ?, ?, ?)",
+                (provider, show, checked, failed, now, since),
+            )
+
+    def keep_only(self, provider: str, shows: set[str]) -> None:
+        """Forgets shows no longer followed."""
+        with sqlite3.connect(self.db) as c:
+            for (show,) in c.execute("SELECT show FROM show_health WHERE provider = ?", (provider,)).fetchall():
+                if show not in shows:
+                    c.execute("DELETE FROM show_health WHERE provider = ? AND show = ?", (provider, show))
+
+    def alerts(self) -> list[dict]:
+        with sqlite3.connect(self.db) as c:
+            rows = c.execute(
+                "SELECT provider, show, checked, failing_since FROM show_health WHERE failing_since != '' ORDER BY show"
+            ).fetchall()
+        return [
+            {
+                "id": f"show:{provider}:{show}",
+                "kind": "show",
+                "title": f"{show} doesn't play",
+                "detail": f"None of the {checked} episodes checked played: the source has moved or removed them.",
+                "since": since,
+            }
+            for provider, show, checked, since in rows
+        ]
+
+
+def sample(files: list[Path], n: int = SAMPLE) -> list[Path]:
+    if len(files) <= n:
+        return files
+    return [files[0], files[len(files) // 2], files[-1]][:n]
+
+
+def plays(url: str, http: httpx.Client) -> bool:
+    """Whether a .strm line's link gives video: through the resolver, the first KB of the file or the playlist."""
+    try:
+        r = http.get(url, headers={"Range": "bytes=0-1023"})
+        return r.status_code in (200, 206)
+    except httpx.HTTPError:
+        return False
+
+
+def check_shows(
+    providers: Iterable[tuple[str, Path]], health: ShowHealth, probe: Callable[[str], bool] | None = None
+) -> int:
+    """Plays a sample of each followed show's episodes; returns how many shows fail. providers: (id, shows folder).
+    Reading the folders raises OSError when macOS blocks them (the job then fails, which is an alert too)."""
+    http = None
+    if probe is None:
+        http = httpx.Client(timeout=20, follow_redirects=True)
+        probe = lambda url: plays(url, http)  # noqa: E731
+    dead = 0
+    try:
+        for pid, root in providers:
+            shows = followed(root)
+            for show in shows:
+                files = sorted((root / show).rglob("*.strm"))
+                picked = sample(files)
+                failed = sum(1 for f in picked if not probe(f.read_text().strip()))
+                health.record(pid, show, len(picked), failed)
+                dead += bool(picked) and failed == len(picked)
+            health.keep_only(pid, set(shows))
+    finally:
+        if http:
+            http.close()
+    return dead
+
+
+def router(report: Callable[[], list[dict]], media_root: Path, health: ShowHealth) -> APIRouter:
+    api = APIRouter()
+
+    @api.get("/api/alerts")
+    def alerts():
+        found = job_alerts(report())
+        media = media_alert(media_root)
+        return {"alerts": ([media] if media else []) + found + health.alerts()}
+
+    return api

@@ -71,9 +71,9 @@ def test_a_client_starts_up_and_lists_the_tools(tmp_path):
 
 def test_search_covers_the_library_and_the_apps_and_skips_providers_when_there_are_none(tmp_path):
     c = setup(tmp_path)
-    found, failed = tool(c, "search", query="wedding")
+    found, failed = tool(c, "search", query="family")
     assert not failed
-    assert [(i["jellyfin_id"], i["title"]) for i in found["library"]] == [(MOVIE, "Wedding Film 4K")]
+    assert [(i["jellyfin_id"], i["title"]) for i in found["library"]] == [(MOVIE, "Family Film 4K")]
     assert "providers" not in found and "unavailable" not in found
     found, _ = tool(c, "search", query="rrr")
     assert [(t["title"], t["tmdb"], t["apps"]) for t in found["apps"]] == [
@@ -89,7 +89,7 @@ def test_play_on_tv_starts_jellyfin_or_opens_an_app_and_explains_what_went_wrong
     monkeypatch.setattr("tests.test_jf.PLAYED", [])
     opened = []
     c = setup(tmp_path, opened=opened)
-    assert tool(c, "play_on_tv", jellyfin_id=MOVIE) == ({"playing": "Wedding Film 4K"}, False)
+    assert tool(c, "play_on_tv", jellyfin_id=MOVIE) == ({"playing": "Family Film 4K"}, False)
     from tests.test_jf import PLAYED
 
     assert PLAYED == [("tv", {"playCommand": "PlayNow", "itemIds": MOVIE})]
@@ -133,7 +133,7 @@ def test_the_token_is_made_once_and_only_the_owner_can_read_it(tmp_path):
 def test_whats_new_lists_episodes_the_library_added_lately_and_leaves_out_older_ones(tmp_path, monkeypatch):
     day = 86400
     stamp = lambda ago: time.strftime("%Y-%m-%dT%H:%M:%S.0000000Z", time.gmtime(time.time() - ago))  # noqa: E731
-    episode = {"Type": "Episode", "SeriesName": "Koffee with Karan", "SeriesId": "k1", "ParentIndexNumber": 9}
+    episode = {"Type": "Episode", "SeriesName": "Flash Gordon", "SeriesId": "k1", "ParentIndexNumber": 9}
     monkeypatch.setattr(
         "tests.test_jf.EPISODES",
         [
@@ -141,12 +141,12 @@ def test_whats_new_lists_episodes_the_library_added_lately_and_leaves_out_older_
             episode | {"Id": "e2", "Name": "Older", "IndexNumber": 2, "DateCreated": stamp(9 * day)},
         ],
     )
-    monkeypatch.setitem(ITEMS, "k1", item("k1", "Koffee with Karan", "Series"))
+    monkeypatch.setitem(ITEMS, "k1", item("k1", "Flash Gordon", "Series"))
     monkeypatch.setitem(USER_DATA, "k1", {"IsFavorite": True})  # a show on My list
     new, failed = tool(setup(tmp_path), "whats_new")
     assert not failed and "my_list" not in new  # no providers: no My list from them
     assert [(e["jellyfin_id"], e["show"], e["episode"]) for e in new["library"]] == [
-        ("e3", "Koffee with Karan", "S09E03")
+        ("e3", "Flash Gordon", "S09E03")
     ]
     assert [e["episode"] for e in tool(setup(tmp_path), "whats_new", days=10)[0]["library"]] == ["S09E03", "S09E02"]
 

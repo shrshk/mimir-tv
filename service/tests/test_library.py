@@ -85,12 +85,20 @@ class FakeJellyfin:
                 for d in Path(r).iterdir()
                 if d.is_dir() and term in d.name.lower()
             ]
-            return httpx.Response(200, json={"Items": [{"Id": f"series:{d.name}", "Name": d.name, "Type": "Series"} for d in shows]})
+            return httpx.Response(
+                200, json={"Items": [{"Id": f"series:{d.name}", "Name": d.name, "Type": "Series"} for d in shows]}
+            )
         if path == "/Items" and q.get("Filters") in ("IsPlayed", "IsResumable"):
             return httpx.Response(200, json={"Items": [{"Path": x} for x in sorted(self.watched)]})
         if path == "/Items" and q.get("Filters") == "IsFavorite" and q.get("Fields") == "Path":  # favourited shows
-            shows = [d for lib in self.libs.values() if lib["CollectionType"] == "tvshows" for r in lib["Locations"]
-                     for d in Path(r).iterdir() if d.is_dir()]
+            shows = [
+                d
+                for lib in self.libs.values()
+                if lib["CollectionType"] == "tvshows"
+                for r in lib["Locations"]
+                for d in Path(r).iterdir()
+                if d.is_dir()
+            ]
             hits = [{"Id": f"series:{d.name}", "Path": str(d)} for d in shows if f"series:{d.name}" in self.favourites]
             return httpx.Response(200, json={"Items": hits})
         if path == "/Items" and q.get("Fields") == "Path":  # what a scan found: .strm files, and each show's folder
@@ -143,49 +151,47 @@ def c(jf, tmp_path):
 @pytest.fixture
 def drive(tmp_path):
     root = tmp_path / "drive"
-    for d in ("wedding/film", "wedding/Raw", "movies"):
+    for d in ("family/film", "family/Raw", "movies"):
         (root / d).mkdir(parents=True)
-    (root / "wedding/film/film.mp4").write_bytes(b"f")
+    (root / "family/film/film.mp4").write_bytes(b"f")
     (root / "movies/one.mkv").write_bytes(b"m")
     return root
 
 
 def test_library_and_folder_crud(c, jf, drive):
-    assert (
-        c.post("/api/libraries", json={"name": "Wedding", "folders": [str(drive / "wedding/film")]}).status_code == 201
-    )
-    assert c.post("/api/libraries", json={"name": "Wedding"}).status_code == 409
+    assert c.post("/api/libraries", json={"name": "Family", "folders": [str(drive / "family/film")]}).status_code == 201
+    assert c.post("/api/libraries", json={"name": "Family"}).status_code == 409
 
     # A parent folder replaces the child folders it covers; a child of an included folder is refused.
-    assert c.post("/api/libraries/Wedding/folders", json={"path": str(drive / "wedding")}).status_code == 201
-    assert jf.libs["Wedding"]["Locations"] == [str(drive / "wedding")]
-    assert c.post("/api/libraries/Wedding/folders", json={"path": str(drive / "wedding/film")}).status_code == 409
+    assert c.post("/api/libraries/Family/folders", json={"path": str(drive / "family")}).status_code == 201
+    assert jf.libs["Family"]["Locations"] == [str(drive / "family")]
+    assert c.post("/api/libraries/Family/folders", json={"path": str(drive / "family/film")}).status_code == 409
 
-    assert c.put("/api/libraries/Wedding", json={"name": "Our wedding"}).status_code == 200
+    assert c.put("/api/libraries/Family", json={"name": "Our family"}).status_code == 200
     lib = c.get("/api/libraries").json()[0]
-    assert (lib["name"], lib["kind"], lib["items"]) == ("Our wedding", "homevideos", 7)
+    assert (lib["name"], lib["kind"], lib["items"]) == ("Our family", "homevideos", 7)
 
-    assert c.delete("/api/libraries/Our wedding/folders", params={"path": str(drive / "wedding")}).status_code == 204
-    assert jf.libs["Our wedding"]["Locations"] == []
-    assert c.delete("/api/libraries/Our wedding").status_code == 204
+    assert c.delete("/api/libraries/Our family/folders", params={"path": str(drive / "family")}).status_code == 204
+    assert jf.libs["Our family"]["Locations"] == []
+    assert c.delete("/api/libraries/Our family").status_code == 204
     assert jf.libs == {}
-    assert (drive / "wedding/film/film.mp4").exists()  # files are never touched
+    assert (drive / "family/film/film.mp4").exists()  # files are never touched
 
 
 def test_exclude_a_subfolder_and_include_it_again(c, drive):
-    c.post("/api/libraries", json={"name": "Wedding", "folders": [str(drive / "wedding")]})
-    assert c.post("/api/libraries/Wedding/exclude", json={"path": str(drive / "wedding/Raw")}).status_code == 201
-    assert (drive / "wedding/Raw/.ignore").is_file()
-    assert c.get("/api/libraries").json()[0]["folders"][0]["excluded"] == [str(drive / "wedding/Raw")]
+    c.post("/api/libraries", json={"name": "Family", "folders": [str(drive / "family")]})
+    assert c.post("/api/libraries/Family/exclude", json={"path": str(drive / "family/Raw")}).status_code == 201
+    assert (drive / "family/Raw/.ignore").is_file()
+    assert c.get("/api/libraries").json()[0]["folders"][0]["excluded"] == [str(drive / "family/Raw")]
     # Only inside the library, and never the library folder itself.
-    assert c.post("/api/libraries/Wedding/exclude", json={"path": str(drive / "movies")}).status_code == 422
-    assert c.post("/api/libraries/Wedding/exclude", json={"path": str(drive / "wedding")}).status_code == 422
+    assert c.post("/api/libraries/Family/exclude", json={"path": str(drive / "movies")}).status_code == 422
+    assert c.post("/api/libraries/Family/exclude", json={"path": str(drive / "family")}).status_code == 422
 
     assert (
-        c.request("DELETE", "/api/libraries/Wedding/exclude", params={"path": str(drive / "wedding/Raw")}).status_code
+        c.request("DELETE", "/api/libraries/Family/exclude", params={"path": str(drive / "family/Raw")}).status_code
         == 204
     )
-    assert not (drive / "wedding/Raw/.ignore").exists()
+    assert not (drive / "family/Raw/.ignore").exists()
 
 
 def test_single_videos_go_through_the_picks_folder(c, jf, drive, tmp_path):
@@ -196,7 +202,7 @@ def test_single_videos_go_through_the_picks_folder(c, jf, drive, tmp_path):
     assert (picks / "one.mkv").resolve() == film.resolve()
     assert jf.libs["Movies"]["Locations"] == [str(picks)]
     assert c.post("/api/libraries/Movies/videos", json={"path": str(film)}).status_code == 409
-    assert c.post("/api/libraries/Movies/videos", json={"path": str(drive / "wedding")}).status_code == 422
+    assert c.post("/api/libraries/Movies/videos", json={"path": str(drive / "family")}).status_code == 422
 
     lib = c.get("/api/libraries").json()[0]
     assert lib["folders"] == [] and [v["name"] for v in lib["videos"]] == ["one.mkv"]
@@ -221,7 +227,9 @@ def test_a_device_on_the_wifi_cannot_look_through_the_mac_or_change_libraries(c,
     wifi = TestClient(c.app, client=("192.0.2.30", 5000))
     assert wifi.get("/api/browse", params={"path": str(drive)}).status_code == 403
     assert wifi.post("/api/libraries", json={"name": "Mine", "folders": [str(drive)]}).status_code == 403
-    assert wifi.post("/api/libraries/Movies/videos", json={"path": str(drive / "movies" / "one.mkv")}).status_code == 403
+    assert (
+        wifi.post("/api/libraries/Movies/videos", json={"path": str(drive / "movies" / "one.mkv")}).status_code == 403
+    )
     assert wifi.post("/api/scan").status_code == 403 and jf.scans == []
     assert wifi.get("/api/libraries").status_code == 200  # browsing what is shared stays open
 
@@ -238,10 +246,16 @@ def test_only_its_own_names_and_its_own_pages_reach_it(jf, tmp_path):
     other = {"Host": "tv.example.com", "Origin": "https://evil.example.net"}
     assert here.post("/api/scan", headers=other).status_code == 403 and jf.scans == []
     assert here.post("/api/scan", headers={"Host": "tv.example.com", "Origin": "null"}).status_code == 403
-    assert here.post("/api/scan", headers={"Host": "tv.example.com", "Origin": "https://tv.example.com"}).status_code == 202
+    assert (
+        here.post("/api/scan", headers={"Host": "tv.example.com", "Origin": "https://tv.example.com"}).status_code
+        == 202
+    )
     assert here.post("/api/scan", headers={"Host": "127.0.0.1:8723"}).status_code == 202  # no Origin: not a browser
     page = here.get("/api/libraries", headers={"Host": "tv.example.com"})
-    assert page.headers["x-frame-options"] == "DENY" and "frame-ancestors 'none'" in page.headers["content-security-policy"]
+    assert (
+        page.headers["x-frame-options"] == "DENY"
+        and "frame-ancestors 'none'" in page.headers["content-security-policy"]
+    )
 
 
 def test_the_page_version_changes_with_the_page(tmp_path, monkeypatch):

@@ -20,6 +20,18 @@ DEFAULTS = {
     # Names this app is reached by besides addresses, .local and tailnet names, e.g. the one Caddy serves it under
     # ("tv.home.example.com"); the resolver's name counts too. Any other name is refused (DNS rebinding).
     "hosts": [],
+    # Libraries no friend ever gets (profiles.py): the gate on the friends' port hides even their posters.
+    "private_libraries": ["Stream Live", "On my apps"],  # add the house's own private ones in settings.json
+    # The cast door (castdoor.py): its public address (Tailscale Funnel on its own randomly named node, e.g.
+    # "https://<random>.<tailnet>.ts.net"; empty: friends cast only to TVs with Tailscale) and its local port.
+    "cast_door": "",
+    "cast_door_port": 8731,
+    # Friends' invites (friends.py): the friends' address (e.g. "https://tv.home.example.com:8920"), where they install
+    # the app (the TestFlight link), and this Mac's Tailscale device id for share invites (made with the API token in
+    # tailscale-api-token beside the Jellyfin key; without it the owner shares the Mac by hand).
+    "friends_address": "",
+    "app_link": "",
+    "tailscale_device": "",
     "resolver": "",  # where players reach the resolver (Jellyfin's .strm files); http://127.0.0.1:<port> if empty
     "resolver_port": 8724,
     # The TVs: [{"name": "Living room", "host": "192.168.1.20", "kind": "android" | "fire"}], the first is the default

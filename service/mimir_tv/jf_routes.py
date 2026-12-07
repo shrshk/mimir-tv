@@ -9,13 +9,14 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 import unicodedata
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 import httpx
 from fastapi import APIRouter, HTTPException, Path, Query, Request
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.responses import RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
@@ -23,6 +24,10 @@ from mimir_tv.jellyfin import Jellyfin, JellyfinError
 from mimir_tv.kodi import Kodi, KodiError
 from mimir_tv.tv import Tvs, TvError, aimed, tv_address
 from mimir_tv.mylist import LIVE_LIST, ListDates
+from mimir_tv.castdoor import EXTRA_SECONDS, CastLinks
+from mimir_tv.streaming import APPS
+from mimir_tv.profiles import bearer, current, friend
+from mimir_tv.tvlink import TvLink, account
 
 FOLDERS = {"CollectionFolder", "Folder", "Series", "Season", "BoxSet", "UserView", "PhotoAlbum"}
 PLAYABLE = {"Movie", "Episode", "Video", "MusicVideo"}
@@ -37,6 +42,18 @@ ID = r"^[0-9a-f]{32}$"
 PART = r"[A-Za-z0-9_-][A-Za-z0-9._-]*"
 PASSABLE = re.compile(rf"Videos/[0-9a-f]{{32}}(/{PART})+|Items/[0-9a-f]{{32}}/Images/{PART}(/[0-9]+)?")
 PASS_HEADERS = ("content-type", "content-length", "content-range", "accept-ranges", "cache-control", "last-modified")
+# A Chromecast plays what /cast/ serves for a few hours after the phone starts it (the receiver is a page from Google,
+# so it needs CORS); it plays MP4 with H.264 and AAC/MP3 as it is, anything else through Jellyfin's HLS in .ts.
+CAST_HOURS = 6
+OPEN_WAIT = 35  # seconds the mimir tv app has to start listening after it is opened over ADB (a Fire TV stick: ~25)
+ACK_WAIT = 5  # seconds a listening mimir tv app has to acknowledge a play before its link counts as dead
+CAST_AUDIO = {"aac", "mp3"}
+CAST_CORS = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-methods": "GET, HEAD, OPTIONS",
+    "access-control-allow-headers": "range, content-type",
+    "access-control-expose-headers": "content-length, content-range, accept-ranges",
+}
 
 
 class Play(BaseModel):
@@ -101,7 +118,7 @@ def closeness(name: str, q: str) -> int:
     return 300 if q in name else 400
 
 
-KIND_ORDER = {kind: n for n, kind in enumerate(Jellyfin.SEARCHED)}  # rows: movies, shows, episodes, collections …
+KIND_ORDER = {"Movie": 0, "Video": 0, "Series": 1}  # search: movies (a home video is one), then shows
 
 
 def named(q: str, i: dict) -> bool:
@@ -197,6 +214,12 @@ def card(i: dict) -> dict:
         "minutes": round(i["RunTimeTicks"] / 6e8) if i.get("RunTimeTicks") else 0,
         "played": bool((i.get("UserData") or {}).get("Played")),
         "wide": wide(i),
+        # A tall, sharp picture for Home's big card: the show's poster for an episode (its own is a wide still).
+        "poster": f"/jf/Items/{i['SeriesId']}/Images/Primary?maxHeight=1200&quality=90"
+        if i.get("SeriesId") and i.get("SeriesPrimaryImageTag")
+        else f"/jf/Items/{i['Id']}/Images/Primary?maxHeight=1200&quality=90"
+        if i.get("ImageTags", {}).get("Primary")
+        else "",
         # An episode's show, for its sheet's "Go to show" (Next up, Continue watching, search)
         "show": f"jf:{i['SeriesId']}" if i.get("SeriesId") else "",
         "show_title": i.get("SeriesName") or "",
@@ -227,6 +250,52 @@ def play_source(item: dict) -> str:
     )
 
 
+def unprobed(item: dict) -> bool:
+    streams = ((item.get("MediaSources") or [{}])[0]).get("MediaStreams") or []
+    return not any(s.get("Type") in ("Video", "Audio") for s in streams)
+
+
+def cast_source(item: dict) -> tuple[str, str]:
+    """What a Chromecast plays (the path under /jf/) and its type."""
+    src = (item.get("MediaSources") or [{}])[0]
+    streams = src.get("MediaStreams") or []
+    video = next((s.get("Codec") for s in streams if s.get("Type") == "Video"), None)
+    audio = next((s.get("Codec") for s in streams if s.get("Type") == "Audio"), None)
+    sid = src.get("Id", item["Id"])
+    if set((src.get("Container") or "").split(",")) & DIRECT_CONTAINERS and video == "h264" and audio in CAST_AUDIO:
+        return f"Videos/{item['Id']}/stream?static=true&MediaSourceId={sid}", "video/mp4"
+    return (
+        f"Videos/{item['Id']}/master.m3u8?MediaSourceId={sid}&VideoCodec=h264&AudioCodec=aac"
+        "&TranscodingMaxAudioChannels=2&SegmentContainer=ts&MinSegments=1&BreakOnNonKeyFrames=True"
+        "&VideoBitrate=8000000&AudioBitrate=192000",
+        "application/x-mpegURL",
+    )
+
+
+def on_apps(item: dict) -> list[dict]:
+    """An On my apps title (onapps.py: its .strm is mimir-tv's /api/streaming/launch link, which opens the streaming
+    app on the TV and plays a black clip anywhere else): the app it opens in, and the phone's link to it there
+    (/api/streaming/go). [] for any other title."""
+    src = ((item.get("MediaSources") or [{}])[0]).get("Path") or ""
+    parts = urlsplit(src)
+    if not (item.get("Path") or "").endswith(".strm") or not parts.path.endswith("/api/streaming/launch"):
+        return []
+    q = dict(parse_qsl(parts.query))
+    app = next((a for a in APPS if a.key == q.get("app")), None)
+    if not app:
+        return []
+    go = urlencode({"app": app.key, "tmdb": q.get("tmdb", ""), "title": q.get("title", "")})
+    return [{"name": app.name, "url": f"/api/streaming/go?{go}"}]
+
+
+def live_source(item_id: str, url: str) -> str:
+    """Jellyfin's link for a live channel's stream, as a path under /jf/ (which adds the key): its own key taken out,
+    the channel's id in the plain form /jf/ passes."""
+    parts = urlsplit(url)
+    query = [(k, v) for k, v in parse_qsl(parts.query) if k.lower() not in ("apikey", "api_key")]
+    return f"Videos/{item_id}/{parts.path.rsplit('/', 1)[-1]}?{urlencode(query)}"
+
+
 def router(
     jf: Jellyfin,
     kodi: Kodi | None,
@@ -240,12 +309,30 @@ def router(
     live_roots: Callable[[], list[str]] = list,
     fetch: Callable[[str], str] | None = None,
     runtime: Callable[[str], int] = lambda tmdb_id: 0,
+    direct: Callable[[str], str | None] = lambda link: None,
+    cast_links: CastLinks | None = None,
+    cast_door: Callable[[], str] = lambda: "",
+    tv_apps: TvLink | None = None,
+    open_mimir: Callable[[str], bool] | None = None,
+    friend_base: Callable[[], str] = lambda: "",
 ) -> APIRouter:
     """hidden: the providers' own libraries, shown in each provider's section instead of Your library. tvs: the TVs
     in Settings, so a play can name one (open_app and play_app then take its address as tv=). live_roots: the
     folders of the providers' live channels (their .strm files), whose channels go on My list's own playlist.
-    runtime: a movie's minutes by its TMDB id, for a page Jellyfin has none for (a .strm title it has not played)."""
+    runtime: a movie's minutes by its TMDB id, for a page Jellyfin has none for (a .strm title it has not played).
+    direct: a .strm file's resolver link → the provider's freshly signed link (None when it has none), so a friend's
+    player streams a provider's title from the provider itself, not through the home upload. cast_links and
+    cast_door (its public address, "" when off): a friend's cast to a plain Chromecast (castdoor.py). tv_apps: the
+    mimir tv apps listening on TVs (tvlink.py), where Play on TV goes first; open_mimir(TV address): opens the app on
+    a TV in Settings over ADB (False: not installed there). friend_base: the friends' address, where a friend's
+    Chromecast on Tailscale fetches what they cast while the cast door is off."""
     api = APIRouter()
+
+    def mine(item_id: str) -> None:
+        """A body's item, for a signed-in friend: one outside their libraries is 404 (the door checks paths and
+        queries; Jellyfin itself doesn't check ids)."""
+        if not jf.visible(item_id):
+            raise HTTPException(404)
 
     def guard(fn, *args):
         try:
@@ -257,7 +344,11 @@ def router(
     def browse(id: str = ""):
         if not id:
             skip = hidden()
-            views = [v for v in guard(jf.views) if v.get("Name") not in skip and v.get("CollectionType") != "playlists"]
+            views = [
+                v
+                for v in guard(jf.views)
+                if v.get("Name") not in skip and v.get("CollectionType") not in ("playlists", "livetv")
+            ]
             return {"title": "Your library", "items": [card(v) | {"kind": "folder"} for v in views]}
         parent = guard(jf.item, id)
         return {
@@ -268,7 +359,7 @@ def router(
 
     @api.get("/api/jf/search")
     def search(q: str):
-        # TvChannel: live channels from an IPTV provider (M2), played by Jellyfin's Live TV
+        """Movies and shows whose name has every word of the search (never a show's episodes)."""
         hits = [i for i in guard(jf.search, q) if i.get("Type") in KIND_ORDER and named(q, i)]
         hits.sort(
             key=lambda i: (KIND_ORDER[i["Type"]], closeness(i.get("Name") or "", q))
@@ -316,6 +407,7 @@ def router(
         hours: int = Query(3, ge=1, le=12),
         q: str = Query("", max_length=100),
         only: str = Query("", max_length=200),
+        recent: bool = False,
     ):
         """Live TV as Jellyfin's apps list it (favourites first, then by number), in its tuner's groups, a page at a
         time; each channel with its guide for the next hours (the Channels and the Guide views). group: the picked
@@ -324,7 +416,8 @@ def router(
         q searches what those leave, as the main search does (every word, a short one as a word's start, a long one
         one letter off): a channel by its name or group ("star sports", "telugu news"), then one with a programme
         of that name on now or later today ("arsenal"), its match said. found: the hits' counts for the filter line,
-        by group and "On TV" (those found by a programme); only: one of them."""
+        by group and "On TV" (those found by a programme); only: one of them. recent: the channels watched lately,
+        the last first (Live TV's Continue watching)."""
         groups = tuner_groups()
         listed = channel_list()
         counts: dict[str, int] = {}
@@ -343,6 +436,10 @@ def router(
             for c in listed
             if (not picked or group_of(c) in picked) and (not fav or (c.get("UserData") or {}).get("IsFavorite"))
         ]
+        if recent:
+            by_id = {c["Id"]: c for c in scope}
+            watched = [i["Id"] for i in guard(jf.resume, 100) if i.get("Type") == "TvChannel"]
+            scope = [by_id[i] for i in watched if i in by_id]
         matches: dict[str, dict] = {}  # channel id -> the programme the search found on it
         found = None
         if any(len(w) > 1 for w in words(q)):
@@ -428,6 +525,7 @@ def router(
     @api.post("/api/jf/watched")
     def watched(body: Watched):
         """Watched, or not: Jellyfin's played mark (every Jellyfin app shows it)."""
+        mine(body.id)
         guard(jf.set_played, body.id, body.on)
         return {"played": body.on}
 
@@ -463,7 +561,7 @@ def router(
             more = [card(x) for x in jf.similar(id) if x.get("Type") in PLAYABLE | {"Series"}]
         except JellyfinError:
             more = []
-        return details_of(i) | {"more": more}
+        return details_of(i) | {"more": more, "apps": on_apps(i)}
 
     @api.get("/api/jf/show/{id}")
     def show_page(id: str = Path(pattern=ID)):
@@ -533,7 +631,31 @@ def router(
             except JellyfinError:
                 return []
 
-        return {"resume": rows(jf.resume), "next_up": rows(jf.next_up), "new": new_by_show()}
+        def resume():  # a channel watched is Live TV's own row (recent=true on /api/jf/channels), not here
+            return [i for i in jf.resume(40) if i.get("Type") != "TvChannel"][:20]
+
+        def next_up():
+            """Only the shows being watched (user, 2026-12-05): one in Continue watching or on My list. Jellyfin's
+            Next up has every show with an episode ever played. Less those taken off Continue watching."""
+            listed = {i["Id"] for i in jf.favourites() if i.get("Type") == "Series"}
+            following = {i.get("SeriesId") for i in jf.resume(40)} | listed
+            gone = dates.dismissed_shows() if dates else set()
+            found = [i for i in jf.next_up() if i.get("SeriesId") in following - gone]
+            # A show on My list not started yet: Jellyfin's Next up leaves it out; its first unwatched episode.
+            for show in sorted(listed - gone - {i.get("SeriesId") for i in found}):
+                try:
+                    eps = jf.episodes(show)
+                except JellyfinError:
+                    continue  # that show only; the row keeps the rest
+                left = [
+                    e
+                    for e in eps
+                    if (e.get("ParentIndexNumber") or 0) > 0 and not (e.get("UserData") or {}).get("Played")
+                ]
+                found += left[:1]
+            return found
+
+        return {"resume": rows(resume), "next_up": rows(next_up), "new": new_by_show()}
 
     def new_by_show() -> list[dict]:
         """New episodes, one card a show (a show adding a season at once would fill the row): its first unwatched
@@ -594,14 +716,44 @@ def router(
             for i in guard(jf.recent_episodes, max(1, min(days, 30)))
         ]
 
+    def probed(item: dict) -> dict:
+        """The item with its streams and length: a stream source's film or episode is probed on its first play."""
+        if not unprobed(item):
+            return item
+        try:
+            jf.probe(item["Id"])
+            return jf.item(item["Id"])
+        except JellyfinError:
+            return item  # plays as before, through HLS (no seeking ahead)
+
     @api.get("/api/jf/play/{id}")
-    def play(id: str):
+    def play(id: str, request: Request):
         """Play here's video source: a link the page sets at once, inside the tap (iOS starts a video only from a
         tap, so the page cannot wait for an answer first); this sends it on to the file or to Jellyfin's HLS."""
         item = guard(jf.item, id)
+        if friend():
+            return friend_play(item, request)
+        if item.get("Type") == "TvChannel":
+            return RedirectResponse("/jf/" + live_source(id, guard(jf.live_stream, id)), 302)
         if item.get("Type") not in PLAYABLE:
             raise HTTPException(400, "not a video")
-        return RedirectResponse(play_source(item), 302)
+        if dates and item.get("SeriesId"):  # a show watched again is back on Next up
+            dates.dismiss_show(item["SeriesId"], False)
+        return RedirectResponse(play_source(probed(item)), 302)
+
+    def friend_play(item: dict, request: Request) -> RedirectResponse:
+        """A friend's play (profiles.py; Jellyfin already refused what their account can't see): a provider's title
+        straight from the provider, anything else through Jellyfin as them (their session token rides along, since
+        a player sends no headers). No live channels for friends yet."""
+        if item.get("Type") not in PLAYABLE:
+            raise HTTPException(400, "not a video")
+        if dates and item.get("SeriesId"):
+            dates.dismiss_show(item["SeriesId"], False)
+        src = ((item.get("MediaSources") or [{}])[0]).get("Path") or ""
+        link = direct(src) if (item.get("Path") or "").endswith(".strm") and src.startswith("https://") else None
+        if link:
+            return RedirectResponse(link, 302)
+        return RedirectResponse(play_source(probed(item)) + "&mt=" + bearer(request), 302)
 
     @api.get("/api/jf/app")
     def app_ids():
@@ -615,12 +767,17 @@ def router(
 
     @api.delete("/api/jf/resume/{id}", status_code=204)
     def forget_resume(id: str = Path(pattern=ID)):
-        """Off Continue watching, in every Jellyfin app: Jellyfin forgets where it was left (watched stays as it is)."""
+        """Off Continue watching, in every Jellyfin app: Jellyfin forgets where it was left (watched stays as it is).
+        An episode takes its show off Next up as well, until the show plays again."""
         guard(jf.clear_position, id)
+        series = guard(jf.item, id).get("SeriesId")
+        if dates and series:
+            dates.dismiss_show(series, True)
 
     @api.post("/api/jf/playing", status_code=204)
     def watching(w: Watching):
         """Play here's progress, into Jellyfin: Continue watching and played follow it everywhere, the TV too."""
+        mine(w.id)
         ticks = int(w.position * 1e7)
         event = {"start": "", "progress": "Progress", "stopped": "Stopped"}[w.event]
         body = {"ItemId": w.id, "PlaySessionId": w.session, "PositionTicks": ticks, "IsPaused": w.paused}
@@ -750,10 +907,37 @@ def router(
     @api.post("/api/jf/tv")
     def on_tv(p: Play):
         """Starts it in the Jellyfin TV app."""
+        mine(p.id)
         item = guard(jf.item, p.id)
         if item.get("Type") not in PLAYABLE:
             raise HTTPException(400, "not a video")
+        play = {"kind": "play", "id": p.id}
+        if tv_apps:  # the mimir tv app on that TV
+            sent = time.monotonic()
+            if name := tv_apps.send(account(), p.tv, play):
+                if tv_apps.wait_ack(account(), p.id, sent, ACK_WAIT):
+                    return {"playing": item.get("Name")}
+                tv_apps.drop(account(), name)  # a link the TV left behind (asleep, or its app closed): open it again
+        if friend():  # a friend: the Jellyfin app on their own TV, by its name; never a home TV, never over ADB
+            guard(lambda: jf.play_on_tv(p.id, device=p.tv))
+            return {"playing": item.get("Name")}
         host = which_tv(tvs, p.tv)
+        target = host or (tvs.host() if tvs else "")  # "" names the first TV in Settings
+        if tv_apps and open_mimir and target:
+            # A TV in Settings whose mimir tv app isn't open: open it, wait for it to listen, then play there.
+            name = p.tv or (tvs.names()[0] if tvs and tvs.names() else "")
+            try:
+                opened = open_mimir(target)
+            except TvError:
+                opened = False
+            sent = time.monotonic()
+            if (
+                opened
+                and tv_apps.wait("", name, OPEN_WAIT)
+                and tv_apps.send("", name, play)
+                and tv_apps.wait_ack("", p.id, sent, ACK_WAIT)
+            ):
+                return {"playing": item.get("Name")}
         guard(lambda: jf.play_on_tv(p.id, aimed(open_app, host), play_app=aimed(play_app, host), host=host))
         return {"playing": item.get("Name")}
 
@@ -780,16 +964,131 @@ def router(
             raise HTTPException(502, str(e)) from e
         return {"playing": item.get("Name")}
 
-    @api.get("/jf/{path:path}")
-    def passthrough(path: str, request: Request):
-        """Video bytes, HLS playlists and segments, and images, with the API key added here."""
+    def relay(path: str, request: Request, extra: dict | None = None) -> StreamingResponse:
         if not PASSABLE.fullmatch(path):
             raise HTTPException(404)
         headers = {k: v for k, v in request.headers.items() if k.lower() in ("range", "if-range")}
         r = guard(jf.raw, "/" + path, dict(request.query_params), headers)
-        out = {k: v for k, v in r.headers.items() if k.lower() in PASS_HEADERS}
+        out = {k: v for k, v in r.headers.items() if k.lower() in PASS_HEADERS} | (extra or {})
         return StreamingResponse(
             r.iter_bytes(1 << 16), status_code=r.status_code, headers=out, background=BackgroundTask(r.close)
         )
+
+    @api.get("/jf/{path:path}")
+    def passthrough(path: str, request: Request):
+        """Video bytes, HLS playlists and segments, and images, with the API key added here. A friend's video only
+        when their account may see it: Jellyfin streams any item to any signed-in user."""
+        if friend() and path.startswith("Videos/"):
+            try:
+                jf.item(path.split("/")[1])
+            except JellyfinError as e:
+                raise HTTPException(404) from e
+        return relay(path, request, CAST_CORS if friend() else None)  # a friend's Chromecast reads HLS cross-site
+
+    @api.options("/jf/{path:path}")
+    def passthrough_preflight(path: str):
+        """A friend's Chromecast asks before reading a playlist or a segment (the receiver is a page from Google)."""
+        if not PASSABLE.fullmatch(path):
+            raise HTTPException(404)
+        return Response(status_code=204, headers=CAST_CORS)
+
+    cast_until: dict[str, float] = {}  # item id → when /cast/ closes for it
+
+    @api.post("/api/jf/cast")
+    def cast(p: Play, request: Request):
+        """The phone casts: a link on the LAN name (the Chromecast is not on the tailnet), open for CAST_HOURS. A
+        friend's phone gets a link on the friends' address, for a Chromecast that runs Tailscale (or on the cast door
+        when it is on)."""
+        if friend():
+            return friend_cast(p) if cast_door() else tailnet_cast(p, request)
+        item = guard(jf.item, p.id)
+        live = item.get("Type") == "TvChannel"
+        if not live and item.get("Type") not in PLAYABLE:
+            raise HTTPException(400, "not a video")
+        now = time.monotonic()
+        for k in [k for k, t in cast_until.items() if t < now]:
+            del cast_until[k]
+        cast_until[p.id] = now + CAST_HOURS * 3600
+        path, kind = (
+            (live_source(p.id, guard(jf.live_stream, p.id)), "application/x-mpegURL")
+            if live
+            else cast_source(probed(item))
+        )
+        sub = item.get("SeriesName") or ""
+        return {
+            "url": f"{tv_base}/cast/{path}",
+            "type": kind,
+            "title": item.get("Name", ""),
+            "sub": sub,
+            "art": f"{tv_base}/cast/Items/{p.id}/Images/Primary",
+        }
+
+    def tailnet_cast(p: Play, request: Request) -> dict:
+        """A friend casts to a Chromecast at their home that runs Tailscale (a Google TV signed in to Tailscale with
+        the friend's account, to which the Air is shared): it fetches from the friends' address like their phone,
+        their session riding in the link (a Chromecast sends no headers). A provider's title goes straight to the
+        provider; anything else through Jellyfin as them, at their bitrate cap."""
+        mine(p.id)
+        item = guard(jf.item, p.id)
+        if item.get("Type") not in PLAYABLE:
+            raise HTTPException(400, "not a video")
+        base = friend_base().rstrip("/")
+        if not base:
+            raise HTTPException(501, "Casting isn't set up on this server")
+        token = quote(bearer(request), safe="")
+        src = ((item.get("MediaSources") or [{}])[0]).get("Path") or ""
+        if (item.get("Path") or "").endswith(".strm") and src.startswith("https://"):
+            url, kind = f"{base}/api/jf/play/{p.id}?mt={token}", "video/mp4"
+        else:
+            path, kind = cast_source(probed(item))
+            url = f"{base}/jf/{path}&mt={token}"
+        return {
+            "url": url,
+            "type": kind,
+            "title": item.get("Name", ""),
+            "sub": item.get("SeriesName") or "",
+            "art": f"{base}/jf/Items/{p.id}/Images/Primary",
+        }
+
+    def friend_cast(p: Play) -> dict:
+        """A friend casts to a Chromecast at their home (no Tailscale there): a link on the cast door, minted after
+        Jellyfin, asked as the friend, shows them the item. Only a provider's title: the door hands the Chromecast
+        the provider's own link and never carries video."""
+        mine(p.id)
+        item = guard(jf.item, p.id)
+        if item.get("Type") not in PLAYABLE:
+            raise HTTPException(400, "not a video")
+        door = cast_door().rstrip("/")
+        if not door or cast_links is None:
+            raise HTTPException(501, "Casting from away isn't set up on this server")
+        src = ((item.get("MediaSources") or [{}])[0]).get("Path") or ""
+        if not ((item.get("Path") or "").endswith(".strm") and src.startswith("https://")):
+            raise HTTPException(409, "This title casts only to a TV that runs Tailscale and the Jellyfin app")
+        me = current.get()
+        seconds = (item.get("RunTimeTicks") or 0) / 1e7 + EXTRA_SECONDS
+        token = cast_links.mint(me.id, me.name, p.id, src, seconds)
+        return {
+            "url": f"{door}/c/{token}/video",
+            "type": "video/mp4",
+            "title": item.get("Name", ""),
+            "sub": item.get("SeriesName") or "",
+            "art": f"{door}/c/{token}/art",
+        }
+
+    def casting(path: str) -> None:
+        m = re.match(r"(?:Videos|Items)/([0-9a-f]{32})/", path)
+        if not m or cast_until.get(m[1], 0) < time.monotonic():
+            raise HTTPException(404)
+
+    @api.options("/cast/{path:path}")
+    def cast_preflight(path: str):
+        casting(path)
+        return Response(status_code=204, headers=CAST_CORS)
+
+    @api.get("/cast/{path:path}")
+    def cast_relay(path: str, request: Request):
+        """/jf/ for a Chromecast: only what was cast, with CORS."""
+        casting(path)
+        return relay(path, request, CAST_CORS)
 
     return api

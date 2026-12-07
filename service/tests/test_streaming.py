@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from mimir_tv.streaming import Streaming, pick, router
-from mimir_tv.tv import Tv, TvError
+from mimir_tv.tv import Tv, TvError, launch
 
 
 def providers(*names, category="flatrate"):
@@ -169,7 +169,8 @@ def test_the_title_reaches_the_tvs_shell_as_one_quoted_word(tmp_path, monkeypatc
     search = sent[0].split("; ", 1)[1]
     assert shlex.split(search.split(" 2>&1")[0])[-1] == "RRR'; reboot; echo '"
     Tv("tv", tmp_path / "adbkey").open_app("com.sling")
-    assert sent[1] == "monkey -p com.sling -c android.intent.category.LEANBACK_LAUNCHER 1"
+    assert sent[1] == launch("com.sling") and "monkey" not in sent[1]  # a Fire TV's monkey opens nothing
+    assert "LEANBACK_LAUNCHER com.sling" in sent[1] and 'am start -n "$a"' in sent[1]
     Tv("tv", tmp_path / "adbkey").open_app("com.netflix.ninja", "Lupin", "https://www.netflix.com/title/1?a=b&c=d")
     view = sent[2].split("; ", 1)[1].split(" 2>&1")[0]
     words = shlex.split(view)
@@ -310,7 +311,7 @@ def test_an_app_with_another_package_on_some_tvs_opens_the_installed_one(tmp_pat
     monkeypatch.setattr(Tv, "shell", shell)
     apple = next(a for a in pick("appletv"))
     Tv("tv", tmp_path / "adbkey").open_app(apple.packages)
-    assert sent[-1] == "monkey -p com.apple.atve.sony.appletv -c android.intent.category.LEANBACK_LAUNCHER 1"
+    assert sent[-1] == launch("com.apple.atve.sony.appletv")
 
 
 def test_on_my_apps_takes_each_apps_whole_catalogue_page_by_page_up_to_a_cap(tmp_path):

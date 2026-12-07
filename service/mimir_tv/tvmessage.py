@@ -2,12 +2,13 @@
 a few seconds, then lets go. Nothing is kept: strokes only pass through memory, a photo is held until the
 TV fetched it (a minute at most), and none of it is written to disk or logged.
 
-The phone (a tailnet device; nobody else may send) posts here. The TV's overlay, part of the mimir-tv TV app, is
+The phone (a tailnet device, or one on the home Wi-Fi; nobody else may send) posts here. The TV's overlay, part of the mimir-tv TV app, is
 started over ADB when a message comes and stops by itself after a quiet spell, so it costs the TV nothing at rest;
 it reads the events as a stream (server-sent events) over the LAN. A TV that connects a moment late gets the
 current session's events first, so the start of a doodle is not lost.
 """
 
+import ipaddress
 import json
 import queue
 import secrets
@@ -27,9 +28,13 @@ SESSION = 20  # seconds of quiet that end a session (its replay is dropped)
 REPLAY = 2000  # events kept for a late TV
 WAKE_EVERY = 8  # seconds between attempts to start the TV's overlay while none is listening
 PHOTO_FOR = 60  # seconds a photo waits for the TV
-PHOTO_MAX = 6 * 1024 * 1024
+PHOTO_MAX = 20 * 1024 * 1024  # a 48 MP iPhone photo as HEIC, sent as it is by the app
+PHOTO_TYPES = ("image/jpeg", "image/png", "image/webp", "image/heic", "image/heif")  # the TV decodes each (Android 9+)
 PING = 10  # seconds between keep-alives on the stream
 SEND_PAGE = Path(__file__).parent / "static" / "send.html"
+# The home network's private ranges: the app reaches mimir-tv on the home Wi-Fi (user's choice, 2026-12-05: anyone on
+# the Wi-Fi may draw on the TV). Reached through Caddy only, so the sender is X-Forwarded-For's first address.
+HOME = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
 
 
 class Stroke(BaseModel):
@@ -123,7 +128,19 @@ class Overlay:
             self.leave(q)
 
 
-def router(overlay: Overlay) -> APIRouter:
+def on_home_wifi(peer: str, forwarded: str | None) -> bool:
+    """A device on the home network, as Caddy saw it (the peer is this Mac; Caddy replaces any X-Forwarded-For sent)."""
+    if peer not in ("127.0.0.1", "::1") or not forwarded:
+        return False
+    try:
+        addr = ipaddress.ip_address(forwarded.split(",")[0].strip())
+    except ValueError:
+        return False
+    return any(addr in net for net in HOME if net.version == addr.version)
+
+
+def router(overlay: Overlay, ready: Callable[[], bool | None] = lambda: None) -> APIRouter:
+    """ready: whether the TV has the overlay app (True, False, or None when the TV couldn't be asked)."""
     api = APIRouter(prefix="/api/tv")
     page = APIRouter()
 
@@ -133,8 +150,16 @@ def router(overlay: Overlay) -> APIRouter:
         return FileResponse(SEND_PAGE, headers={"Cache-Control": "no-cache"})
 
     def from_phone(request: Request) -> None:
-        if not from_tailnet(request.client.host if request.client else "", request.headers.get("x-forwarded-for")):
-            raise HTTPException(403, "only your devices on the tailnet can send to the TV")
+        peer, forwarded = request.client.host if request.client else "", request.headers.get("x-forwarded-for")
+        if not (from_tailnet(peer, forwarded) or on_home_wifi(peer, forwarded)):
+            raise HTTPException(403, "only your devices at home or on the tailnet can send to the TV")
+
+    @api.get("/overlay")
+    def overlay_ready(request: Request):
+        """Whether drawing on the TV can work there: the phone says it is still being built when the TV hasn't the
+        overlay app (the mimir tv app itself can't draw over other apps). None: the TV didn't answer."""
+        from_phone(request)
+        return {"ready": ready()}
 
     @api.post("/send", status_code=202)
     def send(body: Send, request: Request):
@@ -143,14 +168,15 @@ def router(overlay: Overlay) -> APIRouter:
 
     @api.post("/photo", status_code=202)
     async def photo(request: Request):
-        """The photo itself as the body (the phone sends it scaled down, as JPEG)."""
+        """The photo itself as the body: the web page sends it scaled down as JPEG, the app as it is (often HEIC); the
+        TV scales it to its screen."""
         from_phone(request)
         media_type = request.headers.get("content-type", "")
-        if media_type not in ("image/jpeg", "image/png", "image/webp"):
-            raise HTTPException(415, "a JPEG, PNG or WebP image")
+        if media_type not in PHOTO_TYPES:
+            raise HTTPException(415, "a JPEG, PNG, WebP or HEIC image")
         data = await request.body()
         if not data or len(data) > PHOTO_MAX:
-            raise HTTPException(413, "up to 6 MB")
+            raise HTTPException(413, "up to 20 MB")
         overlay.publish({"kind": "photo", "url": f"/api/tv/photo/{overlay.add_photo(data, media_type)}"})
 
     @api.get("/photo/{pid}")

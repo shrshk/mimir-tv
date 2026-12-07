@@ -2,9 +2,14 @@
 (Jellyfin 10.11+ rejects the old X-Emby-Authorization header)."""
 
 import re
+import secrets
 import time
 
 import httpx
+
+from mimir_tv.profiles import current
+
+CLIENT = 'MediaBrowser Client="mimir-tv", Device="mimir-tv", Version="0.1"'
 
 
 def on_tv(session: dict, host: str) -> bool:
@@ -33,10 +38,27 @@ class Jellyfin:
             transport=transport,
         )
         self._user = ""
+        self._views: dict[str, tuple[float, set[str], set[str], set[str]]] = {}  # a friend's libraries, blocked
+        # and allowed tags, for a few minutes
+        self._seen: dict[tuple[str, str], tuple[float, bool]] = {}  # (friend, item) → may they, for a few minutes
+        self._tokens: dict[str, tuple[float, dict | None]] = {}  # a client's token → its user, for a few minutes
+
+    def _as(self) -> dict:
+        """A signed-in friend's own token (profiles.py), so Jellyfin applies that user's access; else the API key."""
+        p = current.get()
+        return {"Authorization": f'{CLIENT}, DeviceId="{p.device}", Token="{p.token}"'} if p else {}
+
+    def _named(self, params: dict | None) -> dict | None:
+        """A friend's request always names them: Jellyfin applies a user's library limits and tags only when the
+        request names the user (with only their token, /Items and search return every library)."""
+        p = current.get()
+        if not p or any(k.lower() == "userid" for k in (params or {})):
+            return params
+        return (params or {}) | {"userId": p.id}
 
     def _call(self, method: str, path: str, params: dict | None = None, body: dict | None = None):
         try:
-            r = self.http.request(method, path, params=params, json=body)
+            r = self.http.request(method, path, params=self._named(params), json=body, headers=self._as())
         except httpx.HTTPError as e:
             raise JellyfinError(f"Jellyfin not reachable: {e}") from e
         if r.status_code >= 400:
@@ -94,7 +116,8 @@ class Jellyfin:
     FIELDS = "Overview,ProductionYear,RunTimeTicks,MediaSources,UserData,ChildCount,Path"
 
     def views(self) -> list[dict]:
-        return (self._call("GET", "/Library/MediaFolders") or {}).get("Items", [])
+        """The libraries this account has (a friend's only theirs; /Library/MediaFolders would list every one)."""
+        return (self._call("GET", "/UserViews", {"userId": self.user()}) or {}).get("Items", [])
 
     def children(self, parent_id: str) -> list[dict]:
         params = {
@@ -106,9 +129,10 @@ class Jellyfin:
         }
         return (self._call("GET", "/Items", params) or {}).get("Items", [])
 
-    # What search looks for, a Jellyfin search each (as Wholphin does: one row per kind), in the order rows show.
-    # Not folders (Wholphin leaves them out too): each live channel's .strm sits in a folder of its own, a twin.
-    SEARCHED = ("Movie", "Series", "Episode", "BoxSet", "TvChannel", "Video", "MusicVideo", "Playlist")
+    # What search looks for, in the order its results show: movies and shows only (user, 2026-12-06: not a show's
+    # episodes, collections or playlists; live channels have Live TV's own search). A Video is a film of a home
+    # library (a family video), so it counts as a movie. Not folders: each live channel's .strm sits in one, a twin.
+    SEARCHED = ("Movie", "Series", "Video")
 
     def search(self, q: str, limit: int = 200) -> list[dict]:
         """Items of every kind searched (SEARCHED) whose name Jellyfin matches: one Jellyfin search, which mimir-tv
@@ -201,7 +225,125 @@ class Jellyfin:
         params = {"PersonIds": person_id, "Recursive": "true", "IncludeItemTypes": self.TITLES, "Limit": "0"}
         return (self._call("GET", "/Items", params | {"userId": self.user()}) or {}).get("TotalRecordCount", 0)
 
+    # A live channel's stream as HLS with H.264/AAC in .ts: what Safari, the iPhone app and a Chromecast all play.
+    LIVE_PROFILE = {
+        "MaxStreamingBitrate": 8000000,
+        "DirectPlayProfiles": [],
+        "TranscodingProfiles": [
+            {
+                "Container": "ts",
+                "Type": "Video",
+                "VideoCodec": "h264",
+                "AudioCodec": "aac",
+                "Protocol": "hls",
+                "Context": "Streaming",
+                "MaxAudioChannels": "2",
+                "BreakOnNonKeyFrames": True,
+            }
+        ],
+    }
+
+    def live_stream(self, item_id: str) -> str:
+        """A live channel's HLS link (Jellyfin's path and query, its API key in it): Jellyfin opens the tuner's
+        stream for it, and closes it when nobody plays it."""
+        params = {"userId": self.user(), "AutoOpenLiveStream": "true", "MaxStreamingBitrate": "8000000"}
+        body = {"DeviceProfile": self.LIVE_PROFILE, "EnableDirectPlay": False, "EnableDirectStream": False}
+        found = self._call("POST", f"/Items/{item_id}/PlaybackInfo", params, body) or {}
+        url = ((found.get("MediaSources") or [{}])[0]).get("TranscodingUrl")
+        if not url:
+            raise JellyfinError("Jellyfin opened no stream for the channel")
+        return url
+
+    def probe(self, item_id: str) -> None:
+        """Has Jellyfin read a video's streams and length, which it keeps. It never reads a .strm's link by itself, and
+        without a length its HLS is a live (EVENT) playlist that players cannot seek."""
+        self._call("POST", f"/Items/{item_id}/PlaybackInfo", {"userId": self.user()}, {})
+
+    def libraries_of(self, item_id: str) -> list[tuple[str, str]]:
+        """An item's libraries (id, name), read as the owner: Jellyfin names an item's library among its ancestors
+        only when asked for a user who has it. [] for an item in no library (a person). Raises JellyfinError."""
+        t = current.set(None)
+        try:
+            ancestors = self._call("GET", f"/Items/{item_id}/Ancestors", {"userId": self.user()}) or []
+        finally:
+            current.reset(t)
+        return [(a["Id"], a.get("Name") or "") for a in ancestors if a.get("Type") == "CollectionFolder"]
+
+    def _owner(self, method: str, path: str, params: dict | None = None):
+        """A call as the owner (the API key), even inside a friend's request."""
+        t = current.set(None)
+        try:
+            return self._call(method, path, params) or {}
+        finally:
+            current.reset(t)
+
+    def tags_of(self, item_id: str) -> tuple[str, set[str]]:
+        """An item's kind and tags, its show's tags included (a show hidden or shared covers its episodes)."""
+        found = self._owner("GET", "/Items", {"Ids": item_id, "Fields": "Tags"}).get("Items") or [{}]
+        tags = set(found[0].get("Tags") or [])
+        if found[0].get("SeriesId"):
+            show = self._owner("GET", "/Items", {"Ids": found[0]["SeriesId"], "Fields": "Tags"}).get("Items") or [{}]
+            tags |= set(show[0].get("Tags") or [])
+        return found[0].get("Type") or "", tags
+
+    def visible(self, item_id: str) -> bool:
+        """Whether the signed-in friend may reach this item (the owner may reach everything). Jellyfin applies a
+        user's libraries to lists and search but not to a lookup or a stream by id, so this checks the item's own
+        libraries against the friend's. Anything that can't be checked counts as no."""
+        p = current.get()
+        if not p or not p.friend:  # the owner, or a house profile at the home door
+            return True
+        now = time.monotonic()
+        hit = self._seen.get((p.id, item_id))
+        if hit and hit[0] > now:
+            return hit[1]
+        try:
+            rules = self._views.get(p.id)
+            if not rules or rules[0] < now:
+                found = (self._call("GET", "/UserViews", {"userId": p.id}) or {}).get("Items", [])
+                policy = self._owner("GET", f"/Users/{p.id}").get("Policy") or {}
+                rules = (now + 300, {v["Id"] for v in found}, set(policy.get("BlockedTags") or []))
+                rules = self._views[p.id] = (*rules, set(policy.get("AllowedTags") or []))
+            _, views, blocked, only = rules
+            ok = all(lib in views for lib, _ in self.libraries_of(item_id))
+            if ok and (blocked or only):
+                kind, tags = self.tags_of(item_id)
+                ok = not (tags & blocked) and (not only or kind == "Person" or bool(tags & only))
+        except JellyfinError:
+            ok = False
+        self._seen[(p.id, item_id)] = (now + 300, ok)
+        return ok
+
+    def who_is(self, token: str) -> dict | None:
+        """The Jellyfin user a client's token belongs to (None: no token, or not a valid one)."""
+        if not token:
+            return None
+        now = time.monotonic()
+        hit = self._tokens.get(token)
+        if hit and hit[0] > now:
+            return hit[1]
+        try:
+            r = self.http.get(
+                "/Users/Me", headers={"Authorization": f'{CLIENT}, DeviceId="mimir-tv-gate", Token="{token}"'}
+            )
+            user = r.json() if r.status_code == 200 else None
+        except (httpx.HTTPError, ValueError):
+            return None  # not remembered: asked again next time
+        self._tokens[token] = (now + 300, user)
+        return user
+
+    def in_library(self, item_id: str, names: set[str]) -> bool:
+        """Whether an item is in one of these libraries (by name). Anything that can't be checked counts as yes."""
+        if not names:
+            return False
+        try:
+            return any(name in names for _, name in self.libraries_of(item_id))
+        except JellyfinError:
+            return True
+
     def item(self, item_id: str) -> dict:
+        if not self.visible(item_id):
+            raise JellyfinMissing("no such item")
         items = (self._call("GET", "/Items", {"Ids": item_id, "Fields": self.FIELDS}) or {}).get("Items", [])
         if not items:
             raise JellyfinMissing("no such item")
@@ -225,14 +367,70 @@ class Jellyfin:
     def raw(self, path: str, params: dict, headers: dict) -> httpx.Response:
         """A streamed passthrough (video bytes, HLS playlists, images); the caller closes it."""
         try:
-            req = self.http.build_request("GET", path, params=params, headers=headers)
+            req = self.http.build_request("GET", path, params=params, headers=headers | self._as())
             return self.http.send(req, stream=True)
         except httpx.HTTPError as e:
             raise JellyfinError(f"Jellyfin not reachable: {e}") from e
 
     # Jellyfin plays everything: on the TV through its TV app (which keeps track of what was watched).
+    def authenticate(self, name: str, password: str) -> tuple[dict, str, str] | None:
+        """Signs a Jellyfin user in (a friend's own name and password): (the user, their token, the device id the
+        token belongs to), or None when the name or password is wrong. Each sign-in is its own device, so signing
+        in again elsewhere doesn't end the first."""
+        device = "mimir-tv-" + secrets.token_hex(8)
+        try:
+            r = self.http.post(
+                "/Users/AuthenticateByName",
+                json={"Username": name, "Pw": password},
+                headers={"Authorization": f'{CLIENT}, DeviceId="{device}"'},
+            )
+        except httpx.HTTPError as e:
+            raise JellyfinError(f"Jellyfin not reachable: {e}") from e
+        if r.status_code in (400, 401, 403):
+            return None
+        if r.status_code >= 400:
+            raise JellyfinError(f"Jellyfin said {r.status_code}: {r.text[:200]}")
+        d = r.json()
+        return d["User"], d["AccessToken"], device
+
+    def sign_out(self, token: str, device: str) -> None:
+        """Ends a sign-in's Jellyfin token (best effort: the session is gone here either way)."""
+        try:
+            self.http.post(
+                "/Sessions/Logout", headers={"Authorization": f'{CLIENT}, DeviceId="{device}", Token="{token}"'}
+            )
+        except httpx.HTTPError:
+            pass
+
+    def sign_in_as(self, user_id: str, name: str) -> tuple[dict, str, str] | None:
+        """A new sign-in for a friend's account with no password typed: a fresh random one goes on the account (nobody
+        sees it; sessions already signed in stay signed in), then it signs in with it."""
+        password = secrets.token_urlsafe(24)
+        t = current.set(None)
+        try:
+            self._call("POST", "/Users/Password", {"userId": user_id}, {"NewPw": password})
+        finally:
+            current.reset(t)
+        return self.authenticate(name, password)
+
+    def user_as_owner(self) -> str:
+        """The owner's account (the first administrator), whoever the request runs as."""
+        t = current.set(None)
+        try:
+            return self.user()
+        finally:
+            current.reset(t)
+
+    def accounts(self) -> list[dict]:
+        """Every Jellyfin user (names, policies, whether each has a password), read as the owner."""
+        return self._owner("GET", "/Users") or []
+
     def user(self) -> str:
-        """The account the TV app signs in with: the first administrator (this Jellyfin has one user)."""
+        """The account a request runs as: a signed-in friend (profiles.py), else the first administrator, the owner
+        (the account the TV app signs in with)."""
+        p = current.get()
+        if p:
+            return p.id
         if not self._user:
             users = self._call("GET", "/Users") or []
             admin = next((u for u in users if (u.get("Policy") or {}).get("IsAdministrator")), None)
@@ -537,18 +735,26 @@ class Jellyfin:
         info = self._call("GET", "/System/Info/Public") or {}
         return {"server": info.get("Id", ""), "user": self.user()}
 
-    def tv_session(self, host: str = "") -> dict | None:
-        """The Jellyfin TV app (Wholphin or Jellyfin's own), when it is open and can take a play command; with a host,
-        only the one on the TV at that address."""
+    def tv_sessions(self) -> list[dict]:
+        """The Jellyfin TV apps (Wholphin or Jellyfin's own) open now that can take a play command from this user: a
+        friend's are only their own (no shared-device or other-user control on their account)."""
         params = {"ControllableByUserId": self.user(), "ActiveWithinSeconds": "960"}
-        tvs = [
+        return [
             x
             for x in self._call("GET", "/Sessions", params) or []
             if ("TV" in (x.get("Client") or "") or x.get("Client") == "Wholphin")
             and x.get("SupportsRemoteControl")
             and "Video" in (x.get("PlayableMediaTypes") or [])
-            and on_tv(x, host)
         ]
+
+    def tv_names(self) -> list[str]:
+        """The names of those TVs, as Jellyfin's apps call their devices (a friend's Cast list)."""
+        return sorted({x.get("DeviceName") or "TV" for x in self.tv_sessions()})
+
+    def tv_session(self, host: str = "", device: str = "") -> dict | None:
+        """The Jellyfin TV app when it is open and can take a play command; with a host, only the one on the TV at that
+        address; with a device, only the one of that name."""
+        tvs = [x for x in self.tv_sessions() if on_tv(x, host) and (not device or x.get("DeviceName") == device)]
         return max(tvs, key=lambda x: x.get("LastActivityDate") or "", default=None)
 
     def tv_playing(self, host: str = "") -> dict | None:
@@ -599,22 +805,23 @@ class Jellyfin:
         settle: float = 3,
         play_app=None,
         host: str = "",
+        device: str = "",
     ) -> None:
         """Starts it in the Jellyfin TV app. play_app (if given) plays it in Wholphin by intent and returns True, or
         False when Wholphin is not there. Otherwise open_app (if given) brings the app to the front unless it already is
         (it returns False then): an app left in the background still has a session but cannot come forward for a
         play command. After opening, this waits for the app to connect, then `settle` seconds more: the app connects
         before its home screen has loaded, and a play command then shows "no playable items" first. With a host, the
-        Jellyfin app on the TV at that address is the one told to play."""
+        Jellyfin app on the TV at that address is the one told to play; with a device, the one of that name."""
         if play_app:  # Wholphin: started by its own intent, from where it was left
             ticks = (self.user_data(item_id) or {}).get("PlaybackPositionTicks") or 0
             if play_app(item_id, ticks // 10_000):
                 return
-        tv = self.tv_session(host)
+        tv = self.tv_session(host, device)
         if open_app and open_app() is not False:  # it was closed or behind another app: opened now
             for _ in range(tries):
                 time.sleep(wait)
-                if tv := self.tv_session(host):
+                if tv := self.tv_session(host, device):
                     time.sleep(settle)
                     break
         if not tv:
@@ -623,7 +830,7 @@ class Jellyfin:
             self._call("POST", f"/Sessions/{tv['Id']}/Playing/Stop")
             for _ in range(tries):
                 time.sleep(wait)
-                if not (tv := self.tv_session(host) or tv).get("NowPlayingItem"):
+                if not (tv := self.tv_session(host, device) or tv).get("NowPlayingItem"):
                     break
         params = {"playCommand": "PlayNow", "itemIds": item_id}
         self._call("POST", f"/Sessions/{tv['Id']}/Playing", params)

@@ -19,10 +19,25 @@ from adb_shell.exceptions import AdbConnectionError, AdbTimeoutError, DeviceAuth
 
 
 JELLYFIN_APP = "org.jellyfin.androidtv"
+# The mimir tv app on the TV: app 1 (android/), which shows the app's web build (app/) and draws the phone's doodles
+# over other apps. The TVs are 32-bit ARM, which the Exact Android build (com.shrshk.mimirtv) doesn't support.
+MIMIR_TV_APP = "dev.mimirflix.tv"
+OVERLAY_APP = "dev.mimirflix.tv"
 WHOLPHIN = "com.github.damontecres.wholphin"  # a Jellyfin TV app; used instead of Jellyfin's own when installed
 
 
 NETFLIX = "com.netflix.ninja"
+
+
+def launch(package: str) -> str:
+    """A shell command that opens an app at its TV home screen: the screen its TV launcher entry names (else its phone
+    one), by am start. Not monkey: a Fire TV's monkey refuses to run ("no physical keys") and opens nothing."""
+    find = "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.{} "
+    p = shlex.quote(package)
+    return (
+        f'(a=$({find.format("LEANBACK_LAUNCHER")}{p} | tail -1); case "$a" in */*) ;;'
+        f' *) a=$({find.format("LAUNCHER")}{p} | tail -1);; esac; am start -n "$a" >/dev/null 2>&1)'
+    )
 
 
 class TvError(Exception):
@@ -103,14 +118,23 @@ class Tv:
         False when one was already in front: a play command then reaches it. An app left in the background keeps
         its Jellyfin session for minutes but cannot come forward by itself, so a play sent to it shows nothing."""
         apps = f"{WHOLPHIN}|{JELLYFIN_APP}"
-        launch = "monkey -p {} -c android.intent.category.LEANBACK_LAUNCHER 1 >/dev/null 2>&1"
         out = self.shell(
             f"if [ \"$(dumpsys power | grep -c 'mWakefulness=Awake')\" = 1 ] &&"
             f" dumpsys activity activities | grep -m1 mResumedActivity | grep -qE '{apps}'; then echo front;"
             f" else input keyevent KEYCODE_WAKEUP; if pm path {WHOLPHIN} >/dev/null 2>&1;"
-            f" then {launch.format(WHOLPHIN)}; else {launch.format(JELLYFIN_APP)}; fi; echo opened; fi"
+            f" then {launch(WHOLPHIN)}; else {launch(JELLYFIN_APP)}; fi; echo opened; fi"
         )
         return "front" not in out
+
+    def open_mimir_tv(self) -> bool:
+        """Brings the mimir tv app to the front, waking the TV (it then listens for Play on TV, tvlink.py). False when
+        it isn't installed on this TV."""
+        out = self.shell(
+            f"if pm path {MIMIR_TV_APP} >/dev/null 2>&1; then input keyevent KEYCODE_WAKEUP;"
+            # am start, not monkey: a Fire TV's monkey refuses to run ("no physical keys") and opens nothing.
+            f" am start -n {MIMIR_TV_APP}/.MainActivity >/dev/null 2>&1; echo opened; else echo none; fi"
+        )
+        return "opened" in out
 
     def play_in_wholphin(self, item_id: str, position_ms: int = 0) -> bool:
         """Plays a Jellyfin item in Wholphin through its playback intent (Wholphin ignores Jellyfin's remote play
@@ -126,10 +150,14 @@ class Tv:
         )
         return "played" in out
 
+    def has_overlay(self) -> bool:
+        """Whether the overlay app (the TV app in android/, which draws doodles over other apps) is installed."""
+        return "installed" in self.shell(f"pm path {OVERLAY_APP} >/dev/null 2>&1 && echo installed || echo none")
+
     def open_overlay(self) -> None:
         """Starts the TV app's message overlay (I4), which stops by itself after a quiet spell. No wake key: a TV
         that is off stays off."""
-        self.shell("am start-foreground-service -n dev.mimirflix.tv/.OverlayService")
+        self.shell(f"am start-foreground-service -n {OVERLAY_APP}/.OverlayService")
 
     def now(self) -> dict:
         """What the TV shows: whether its screen is on, and the package of the app in front."""
@@ -150,7 +178,7 @@ class Tv:
                 "; ".join(f"pm path {shlex.quote(p)} >/dev/null 2>&1 && echo {shlex.quote(p)}" for p in names)
             )
             package = (out.split() or names)[0]
-        launch = f"monkey -p {package} -c android.intent.category.LEANBACK_LAUNCHER 1"
+        home = launch(package)
         search = f"am start -a android.intent.action.SEARCH -p {package} --es query {shlex.quote(title)}"
         view = f"am start -a android.intent.action.VIEW -d {shlex.quote(url)} -p {package}"
         if package == NETFLIX:
@@ -162,7 +190,7 @@ class Tv:
                 f"-d {shlex.quote(url)} -f 0x10808000 -e source 30 -n {NETFLIX}/.MainActivity"
             )
         if url:
-            then = f"({search} 2>&1 | grep -q Error && {launch})" if title else launch
+            then = f"({search} 2>&1 | grep -q Error && {home})" if title else home
             self.shell(f"input keyevent KEYCODE_WAKEUP; {view} 2>&1 | grep -q Error && {then}")
         else:
-            self.shell(f"input keyevent KEYCODE_WAKEUP; {search} 2>&1 | grep -q Error && {launch}" if title else launch)
+            self.shell(f"input keyevent KEYCODE_WAKEUP; {search} 2>&1 | grep -q Error && {home}" if title else home)
