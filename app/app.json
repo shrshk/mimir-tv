@@ -1,0 +1,71 @@
+{
+  "host": {
+    "web": {},
+    "ios": {
+      "minimumOS": "17.0",
+      "deviceFamily": [
+        "iphone",
+        "ipad"
+      ],
+      "localNetworking": true,
+      "backgroundModes": [
+        "audio"
+      ],
+      "urlSchemes": [
+        "mimirtv"
+      ]
+    },
+    "android": {}
+  },
+  "deploy": {
+    "store": {
+      "web": "0",
+      "ios": "0"
+    }
+  },
+  "$schema": ".exact/checkout/scripts/app.schema.json",
+  "name": "mimir tv",
+  "short_name": "mimir tv",
+  "id": "com.shrshk.mimirtv",
+  "start_url": "/",
+  "display": "standalone",
+  "app": {
+    "id": "com.shrshk.mimirtv",
+    "name": "mimir tv"
+  },
+  "env": [
+    "MIMIR_TV_URL"
+  ],
+  "commands": {
+    "server": [
+      "/opt/homebrew/bin/python3",
+      "tools/mock_server.py"
+    ]
+  },
+  "server": {
+    "database": false
+  },
+  "audio_session": "playback",
+  "modules": [
+    {
+      "tag": "cast-button",
+      "hosts": [
+        "ios"
+      ]
+    }
+  ],
+  "icons": [
+    {
+      "src": "assets/icon-1024.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/banner-1280x720.png",
+      "sizes": "1280x720",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

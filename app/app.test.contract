@@ -1,0 +1,763 @@
+// Against tools/mock_server.py (public-domain films, a generated test video), which the runner starts per test.
+
+test "home shows mimir-tv's rows, and a poster opens its title"
+  clock data
+  expect tree has "resume-m5"
+  expect tree has "next-e3"
+  expect tree has "list-m1"
+  tap "list-m2"
+  clock data
+  expect state nav.tab == "home"
+  expect text "facts" == "1922 · 94 min · ★ 7.5"
+  expect text "desc" == "An estate agent visits a count."
+  expect tree has "more-m1"
+
+test "search finds a title by its name and opens it in the search tab"
+  tap "tab-search"
+  clock settle
+  tap "search"
+  clock settle
+  type "search" "sintel"
+  clock data
+  expect tree has "hit-m7"
+  expect tree missing "hit-m6"
+  tap "hit-m7"
+  clock data
+  expect state nav.tab == "search"
+  expect text "desc" == "A girl searches for her dragon."
+
+test "a title not found by search says so"
+  tap "tab-search"
+  clock settle
+  tap "search"
+  clock settle
+  type "search" "no such film"
+  clock data
+  expect tree has "no-results"
+  expect state hits == []
+
+test "my list shows the saved titles"
+  tap "tab-mylist"
+  clock data
+  expect tree has "mine-m1"
+  expect tree has "mine-m5"
+
+test "a title page mimir-tv fails to answer says so, not a spinner forever"
+  tap "tab-mylist"
+  clock data
+  tap "mine-m4"
+  clock data
+  expect tree has "title-failed"
+  expect tree missing "title-loading"
+
+test "play opens the player on the title's stream, and close comes back"
+  tap "resume-m5"
+  clock data
+  tap "play"
+  clock data
+  expect state stream.start == 20
+  expect tree has "video"
+  tap "close"
+  clock settle
+  expect tree missing "video"
+  expect tree has "play"
+
+test "an address that doesn't answer names itself and points to Settings"
+  tap "settings"
+  clock settle
+  type "server" "http://127.0.0.1:9"
+  tap "save"
+  reload
+  clock data
+  expect tree has "away"
+  expect text "away" == "Can't Reach mimir-tvNo answer from http://127.0.0.1:9. Check the server address in Settings. Away from home, turn on Tailscale.Join with an Invite"
+
+test "settings keep mimir-tv's address on the phone, without a trailing slash"
+  tap "settings"
+  clock settle
+  type "server" "http://127.0.0.1:8790/"
+  tap "save"
+  clock data
+  expect state server == "http://127.0.0.1:8790"
+  expect tree has "resume-m5"
+  reload
+  clock data
+  expect state server == "http://127.0.0.1:8790"
+  expect tree has "resume-m5"
+
+test "home shows the live channels apart from my list, and the stream source's rows"
+  clock data
+  expect tree has "live-c1"
+  expect tree missing "list-c1"
+  expect tree has "src-Metropolis"
+  expect tree has "src-Flash Gordon"
+
+test "a source's video Jellyfin has opens its title page"
+  clock data
+  tap "src-Metropolis"
+  clock data
+  expect text "desc" == "A giant rabbit gets even."
+
+test "a source's video Jellyfin lacks plays at once, added to Jellyfin as it starts"
+  clock data
+  tap "src-Safety Last!"
+  clock data
+  expect state playing.id == "m8"
+  expect tree has "video"
+  tap "close"
+  clock settle
+  expect tree has "src-Safety Last!"
+
+test "a source's show opens its seasons, and an episode is added through its show"
+  clock data
+  tap "src-Flash Gordon"
+  clock data
+  expect tree has "item-Season 1"
+  tap "item-Season 1"
+  clock data
+  expect state folder.showTitle == "Flash Gordon"
+  tap "item-Episode 2"
+  clock data
+  expect state playing.id == "e2"
+
+test "a live channel in my list plays at once"
+  clock data
+  tap "live-c1"
+  clock data
+  expect state playing.id == "c1"
+  expect tree has "video"
+
+test "a show opens its episodes: the next one to play, the season it is in, and what is watched"
+  clock data
+  tap "list-s1"
+  clock data
+  expect text "play-next" == "Resume S1 E2"
+  expect tree has "ep-e1"
+  expect text "ep-state-e1" == "11 min · Watched"
+  expect tree missing "ep-e4"
+  tap "season-2"
+  clock settle
+  expect tree has "ep-e4"
+  expect tree missing "ep-e1"
+
+test "an episode plays from its show's page"
+  clock data
+  tap "list-s1"
+  clock data
+  tap "ep-e3"
+  clock data
+  expect state playing.id == "e3"
+  expect tree has "video"
+
+test "at an episode's end the next one is offered, and plays at once on Play now"
+  clock data
+  tap "list-s1"
+  clock data
+  tap "ep-e2"
+  clock data
+  clock +6000 real
+  expect tree has "up-next"
+  expect text "up-next-title" == "Spring"
+  tap "play-now"
+  clock data
+  expect state playing.id == "e3"
+  expect tree missing "up-next"
+
+test "cancel at an episode's end goes back to the show"
+  clock data
+  tap "list-s1"
+  clock data
+  tap "ep-e2"
+  clock data
+  clock +6000 real
+  tap "cancel-next"
+  clock settle
+  expect tree has "ep-e2"
+
+test "a title's cast opens a person's page with their titles here"
+  clock data
+  tap "resume-m5"
+  clock data
+  expect tree has "person-p1"
+  tap "person-p1"
+  clock data
+  expect text "person-count" == "2 titles in Jellyfin"
+  expect tree has "work-m4"
+
+test "watched and my list change from a title's page"
+  clock data
+  tap "list-m3"
+  clock data
+  expect text "watched" == "Mark watched"
+  tap "watched"
+  clock data
+  expect text "watched" == "Watched"
+  expect text "list" == "In My list"
+  expect tree has "list-on"
+  tap "list"
+  clock data
+  expect text "list" == "My list"
+  expect tree has "list-off"
+  expect tree missing "list-on"
+  expect tree has "google"
+
+test "search suggests as you type, and a suggestion searches for it and is kept as a recent search"
+  tap "tab-search"
+  clock settle
+  tap "search"
+  clock settle
+  type "search" "char"
+  clock data
+  expect tree has "sugg-Charade (1963)"
+  tap "sugg-Charade (1963)"
+  clock data
+  expect state query == "Charade (1963)"
+  expect state recentSearches == ["Charade (1963)"]
+  type "search" ""
+  clock data
+  expect tree has "recent-Charade (1963)"
+
+test "search finds people and the stream source's own titles"
+  tap "tab-search"
+  clock settle
+  tap "search"
+  clock settle
+  type "search" "cary"
+  clock data
+  expect tree has "who-p1"
+  type "search" "metro"
+  clock data
+  expect tree has "found-Metropolis"
+
+test "live tv lists the channels with what is on, filters to favourites and a category, and plays one"
+  tap "tab-live"
+  clock data
+  expect text "now-c2" == "Gertie the Dinosaur"
+  tap "fav-filter"
+  clock data
+  expect tree has "ch-c1"
+  expect tree missing "ch-c2"
+  tap "pick-categories"
+  clock settle
+  tap "pick-English · Local | Usa"
+  tap "categories-done"
+  clock data
+  expect tree has "ch-c3"
+  expect tree missing "ch-c1"
+  tap "ch-c3"
+  clock data
+  expect state playing.id == "c3"
+  expect tree has "video"
+
+test "the heart on a channel makes it a favourite"
+  tap "tab-live"
+  clock data
+  tap "heart-c2"
+  clock data
+  tap "fav-filter"
+  clock data
+  expect tree has "ch-c2"
+
+test "live tv keeps its own continue watching of the channels played, and home keeps them out"
+  tap "tab-live"
+  clock data
+  expect tree missing "live-recent"
+  tap "ch-c3"
+  clock data
+  tap "close"
+  clock data
+  expect tree has "recent-ch-c3"
+  tap "tab-home"
+  clock data
+  expect tree missing "resume-c3"
+  tap "tab-live"
+  clock data
+  tap "recent-ch-c3" contextmenu
+  tap "menu-forget-channel"
+  clock data
+  expect tree missing "recent-ch-c3"
+
+test "what plays shows on the lock screen, with skips and the next episode"
+  clock data
+  tap "resume-m5"
+  clock data
+  tap "play"
+  clock data
+  expect mediasession title == "Charade"
+  expect mediasession has "seekforward"
+  expect mediasession has "nexttrack"
+
+test "home has the streaming apps' rows, and a title there opens in its app"
+  clock data
+  expect tree has "shelf-hype"
+  expect tree has "shelf-trending"
+  expect tree has "shelf-app0"
+  tap "hype-0"
+  clock data
+  expect text "apps-facts" == "1925 · 8.1 on 90,000 votes"
+  expect tree has "open-Demo app"
+
+test "a title can be taken off continue watching"
+  clock data
+  tap "resume-m5"
+  clock data
+  tap "forget"
+  clock data
+  expect tree missing "forget"
+  tap "tab-home"
+  clock settle
+  expect tree missing "resume-m5"
+
+test "a title plays on the tv picked from its menu"
+  clock data
+  tap "list-m3"
+  clock data
+  tap "on-tv"
+  clock settle
+  tap "tv-Bedroom"
+  clock data
+  expect text "tv-note" == "Playing on Bedroom"
+
+test "an episode in next up or in Continue watching opens its show"
+  clock data
+  tap "next-e3"
+  clock data
+  expect text "play-next" == "Resume S1 E2"
+  tap "tab-home"
+  clock data
+  tap "resume-e2"
+  clock data
+  expect state series.id == "s1"
+  expect text "play-next" == "Resume S1 E2"
+
+test "alerts on the server show on home, and their page says what is wrong"
+  clock data
+  expect tree has "alerts"
+  tap "alerts"
+  clock data
+  expect text "alert-title-job:new-episodes" == "New episodes has failed 3 times in a row"
+  expect text "alert-title-show:demo:Flash Gordon" == "Flash Gordon doesn't play"
+  expect tree has "alert-list"
+
+test "categories pick in a sheet by kind, with a search, and a picked one comes off with its chip"
+  tap "tab-live"
+  clock data
+  tap "pick-categories"
+  clock settle
+  expect tree has "pick-Kids · 24x7 PREMIUM MOVIES & SERIES"
+  type "categories-search" "kids"
+  clock settle
+  expect tree missing "pick-English · News"
+  tap "pick-Kids · 24x7 PREMIUM MOVIES & SERIES"
+  tap "categories-done"
+  clock data
+  expect text "picked-Kids · 24x7 PREMIUM MOVIES & SERIES" == "24x7 Premium Movies & Series"
+  expect tree has "ch-c2"
+  expect tree missing "ch-c1"
+  tap "picked-Kids · 24x7 PREMIUM MOVIES & SERIES"
+  clock data
+  expect tree has "ch-c1"
+
+test "the theme switch keeps light or dark"
+  tap "settings"
+  clock settle
+  tap "theme-dark"
+  clock settle
+  expect state theme == "dark"
+  tap "theme-light"
+  clock settle
+  expect state theme == "light"
+
+test "a title opened from home after a search shows that title, not the search's"
+  tap "tab-search"
+  clock settle
+  tap "search"
+  clock settle
+  type "search" "sintel"
+  clock data
+  tap "hit-m7"
+  clock data
+  expect text "desc" == "A girl searches for her dragon."
+  tap "tab-home"
+  clock data
+  tap "list-m2"
+  clock +300 real
+  expect tree has "title-loading"
+  clock data
+  expect state nav.tab == "home"
+  expect text "desc" == "An estate agent visits a count."
+
+test "a doodle on the pad goes to the TV in pieces, and a tap leaves a dot"
+  tap "doodle"
+  clock settle
+  tap "ink-ffd60a"
+  tap "hold-15"
+  tap "pad" drag 120 0 from 40 40 press 50 over 300 mouse then 0 60 over 200
+  clock data
+  expect state strokes.length == 1
+  expect state pen.color == "#ffd60a"
+  expect tree has "doodle-sent"
+  tap "pad"
+  clock data
+  expect state strokes.length == 2
+  expect tree missing "doodle-failed"
+  tap "doodle-clear"
+  clock data
+  expect state strokes.length == 0
+  expect tree has "doodle-sent"
+
+test "a title comes off continue watching from home's own menu"
+  clock data
+  expect tree has "resume-m5"
+  tap "resume-m5" contextmenu
+  tap "menu-forget-title"
+  clock data
+  expect tree missing "resume-m5"
+  expect state nav.tab == "home"
+
+test "on a TV, home is four short rows for the remote, with the tabs on top"
+  prefer platform tvos
+  clock data
+  expect tree has "tv-home"
+  expect tree has "tv-resume-m5"
+  expect tree missing "src-Metropolis"
+  expect tree missing "doodle"
+  tap "tv-resume-m5"
+  clock data
+  expect tree has "desc"
+  tap "tv-back"
+  clock data
+  expect tree missing "desc"
+
+test "a stream source's row opens its whole section from see all"
+  clock data
+  tap "see-all-demo-0"
+  clock data
+  expect tree has "item-Metropolis"
+
+test "at home there is no sign-in, and the owner's parts show"
+  clock data
+  expect state me.role == "owner"
+  expect tree missing "signin"
+  expect tree has "tab-live"
+  expect tree has "doodle"
+
+test "the friends' address asks to sign in; a wrong password says so; the right one opens Home as the friend"
+  tap "settings"
+  clock settle
+  type "server" "http://127.0.0.1:8790/friend"
+  tap "save"
+  clock data
+  expect tree has "signin"
+  expect state me.role == "signin"
+  type "sign-name" "ana"
+  type "sign-password" "nope"
+  tap "sign-in"
+  clock data
+  expect text "sign-error" == "Wrong name or password."
+  expect tree has "signin"
+  type "sign-password" "pw"
+  tap "sign-in"
+  clock data
+  expect tree missing "signin"
+  expect state me.role == "friend"
+  expect state signPassword == ""
+  expect tree has "resume-m5"
+  expect state friend == true
+  expect tree missing "doodle"
+  reload
+  clock data
+  expect tree missing "signin"
+  expect tree has "resume-m5"
+
+test "a friend's play link carries their session; sign out asks for the password again"
+  tap "settings"
+  clock settle
+  type "server" "http://127.0.0.1:8790/friend"
+  tap "save"
+  clock data
+  type "sign-name" "ana"
+  type "sign-password" "pw"
+  tap "sign-in"
+  clock data
+  tap "resume-m5"
+  clock data
+  tap "play"
+  clock data
+  expect state stream.url == "http://127.0.0.1:8790/friend/api/jf/play/m5?mt=t-1"
+  tap "close"
+  clock settle
+  tap "tab-home"
+  clock settle
+  tap "settings"
+  clock settle
+  expect text "profile-name" == "Signed in as Ana"
+  tap "sign-out"
+  clock data
+  expect tree has "signin"
+  expect state me.role == "signin"
+
+test "a friend's play on TV lists only their own TV"
+  tap "settings"
+  clock settle
+  type "server" "http://127.0.0.1:8790/friend"
+  tap "save"
+  clock data
+  type "sign-name" "ana"
+  type "sign-password" "pw"
+  tap "sign-in"
+  clock data
+  tap "list-m3"
+  clock data
+  tap "on-tv"
+  clock settle
+  expect tree has "tv-Ana's TV"
+  expect tree missing "tv-Bedroom"
+  tap "tv-Ana's TV"
+  clock data
+  expect text "tv-note" == "Playing on Ana's TV"
+
+test "on a TV, the friends' address asks to sign in with the remote"
+  prefer platform tvos
+  tap "settings"
+  clock settle
+  type "server" "http://127.0.0.1:8790/friend"
+  tap "save"
+  clock data
+  expect tree has "signin"
+  type "sign-name" "ana"
+  type "sign-password" "pw"
+  tap "sign-in"
+  clock data
+  expect tree missing "signin"
+  expect tree has "tv-resume-m5"
+
+test "at home, Settings picks another profile, asks a password only when it has one, and picks the owner again"
+  clock data
+  expect state me.role == "owner"
+  tap "settings"
+  clock settle
+  clock data
+  expect tree has "profile-on-u1"
+  tap "profile-k1"
+  clock data
+  expect state me.role == "profile"
+  expect state me.name == "Kid"
+  expect tree has "profile-on-k1"
+  tap "profile-g1"
+  clock settle
+  expect tree has "pick-password"
+  type "pick-password" "nope"
+  tap "pick-sign-in"
+  clock data
+  expect text "pick-error" == "Wrong name or password."
+  type "pick-password" "pw2"
+  tap "pick-sign-in"
+  clock data
+  expect state me.name == "Gran"
+  expect tree missing "pick-password"
+  tap "cancel"
+  clock settle
+  reload
+  clock data
+  expect state me.name == "Gran"
+  tap "settings"
+  clock settle
+  clock data
+  tap "profile-u1"
+  clock data
+  expect state me.role == "owner"
+  expect tree has "profile-on-u1"
+
+test "the owner adds a friend, picks their libraries, invites them, makes a password, and removes them"
+  clock data
+  tap "settings"
+  clock settle
+  clock data
+  tap "open-friends"
+  clock settle
+  clock data
+  expect text "friend-line-f1" == "Movies"
+  type "new-friend" "Bea"
+  tap "new-lib-Stream"
+  tap "add-friend"
+  clock data
+  expect text "friend-line-f2" == "Stream"
+  type "new-friend" "ana"
+  tap "add-friend"
+  clock data
+  expect text "friend-error" == "ana already has an account."
+  tap "friend-f2"
+  clock settle
+  clock data
+  tap "lib-Movies"
+  clock data
+  tap "invite"
+  clock data
+  expect text "invite-text" == "Hi Bea! Open this link: mimirtv://join?server=http%3A%2F%2F127.0.0.1%3A8790%2Ffriend&code=fresh-code-456"
+  tap "new-password"
+  clock data
+  expect text "shown-password" == "new-pw-789"
+  tap "remove"
+  tap "remove-confirm"
+  clock settle
+  clock data
+  expect tree missing "friend-f2"
+  expect text "friend-line-f1" == "Movies"
+
+test "a friend's invite link joins them, and they sign in their TV with its code"
+  at "/join?server=http%3A%2F%2F127.0.0.1%3A8790%2Ffriend&code=good-code-123"
+  clock data
+  expect text "join-server" == "mimir tv at http://127.0.0.1:8790/friend"
+  tap "join-link"
+  clock data
+  expect state server == "http://127.0.0.1:8790/friend"
+  expect state me.role == "friend"
+  expect state me.name == "Ana"
+  tap "settings"
+  clock settle
+  clock data
+  type "tv-code" "999999"
+  tap "tv-code-go"
+  clock data
+  expect text "tv-code-note" == "No TV is showing that code."
+  type "tv-code" "123456"
+  tap "tv-code-go"
+  clock data
+  expect text "tv-code-note" == "Your TV is signed in."
+
+test "a pasted message that isn't an invite, or an invite already used, says so"
+  at "/join"
+  clock data
+  type "join-text" "hello there"
+  tap "join-paste"
+  clock data
+  expect text "join-error" == "That isn't an invite. Paste the whole message you got."
+  type "join-text" "Hi! mimirtv://join?server=http%3A%2F%2F127.0.0.1%3A8790%2Ffriend&code=used-or-wrong-1"
+  tap "join-paste"
+  clock data
+  expect text "join-error" == "This invite was used or has ended. Ask for a new one."
+  expect state server == ""
+
+test "the owner hides a title from friends on its page"
+  at "/title/m1"
+  clock data
+  expect text "hide-friends" == "Hide from Friends"
+  tap "hide-friends"
+  clock data
+  expect text "hide-friends" == "Hidden from Friends"
+
+test "on a TV, a phone's Play on TV opens the player on that TV"
+  prefer platform tvos
+  clock data
+  tap "settings"
+  clock settle
+  type "tv-name" "Test TV"
+  clock data
+  clock +10
+  clock data
+  expect state stream.url == "http://127.0.0.1:8790/api/jf/play/m1"
+  expect state tvAcked.ok == true
+
+test "on a TV at the friends' address, a code typed on the friend's phone signs it in"
+  prefer platform tvos
+  tap "settings"
+  clock settle
+  type "server" "http://127.0.0.1:8790/friend"
+  tap "save"
+  clock data
+  expect text "pair-code" == "246810"
+  clock +3000
+  clock data
+  clock +3000
+  clock data
+  expect state me.role == "friend"
+  expect tree missing "signin"
+
+test "Home lists your libraries, and a library opens its titles"
+  clock data
+  expect tree has "library-lib1"
+  tap "library-lib1"
+  clock settle
+  clock data
+  expect tree has "lib-card-m1"
+  tap "lib-card-m1"
+  clock settle
+  clock data
+  expect state page.id == "m1"
+
+test "a TV without the drawing helper says drawing is still being built"
+  tap "settings"
+  clock settle
+  type "server" "http://127.0.0.1:8790/nooverlay"
+  tap "save"
+  clock data
+  tap "doodle"
+  clock settle
+  clock data
+  expect tree has "doodle-soon"
+
+test "a stream source's show already in Jellyfin goes on My list from its page"
+  at "/folder/demo~https%3A%2F%2Fdemo.example%2Ftracy/-"
+  clock data
+  expect text "folder-list" == "My list"
+  tap "folder-list"
+  clock data
+  expect text "folder-list" == "In My list"
+  expect state folderListed == true
+
+test "an On my apps title opens in its streaming app, not here"
+  at "/title/m9"
+  clock data
+  expect tree has "open-app-Prime Video"
+  expect tree missing "play"
+
+test "a long press puts a stream source's film on My list, added to the library first"
+  clock data
+  tap "src-Safety Last!" contextmenu
+  clock settle
+  tap "menu-source-list"
+  clock data
+  tap "tab-mylist"
+  clock settle
+  clock data
+  expect tree has "mine-m8"
+
+test "a stream source's show not yet in the library goes on My list from its page"
+  at "/folder/demo~https%3A%2F%2Fdemo.example%2Fshow/-"
+  clock data
+  expect text "folder-list" == "My list"
+  tap "folder-list"
+  clock data
+  expect tree missing "folder-list-error"
+  tap "tab-mylist"
+  clock settle
+  clock data
+  expect tree has "mine-m8"
+
+test "Home leads with a big card for the first title to continue, and it plays"
+  clock data
+  expect text "hero-label" == "Continue watching"
+  expect state hero.id == "m5"
+  tap "hero-play"
+  clock settle
+  clock data
+  expect state stream.url == "http://127.0.0.1:8790/api/jf/play/m5"
+
+test "on a TV, the player has the whole screen"
+  prefer platform tvos
+  clock data
+  expect tree has "tabs"
+  tap "tv-resume-m5"
+  clock data
+  tap "play"
+  clock settle
+  expect state stream.url == "http://127.0.0.1:8790/api/jf/play/m5"
+  expect tree missing "tabs"
+
+test "on a TV, an episode in Continue watching opens its show"
+  prefer platform tvos
+  clock data
+  tap "tv-resume-e2"
+  clock data
+  expect state series.id == "s1"
