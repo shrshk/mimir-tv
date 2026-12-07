@@ -1,10 +1,9 @@
-# mimir-tv on the TV
+# mimir tv drawing (the TV's overlay)
 
-The Android TV app for [mimir-tv](../README.md): mimir-tv's TV mode full screen,
-driven with the remote (search, browse, ▶ plays in the TV's Jellyfin app), and messages from the phone (a doodle or a
-photo) shown over whatever is on. One app for any house: it asks where mimir-tv is the first time it opens.
-
-Works on Android TV and Google TV (Sony, TCL, Chromecast with Google TV …) and Fire TV (Fire Stick, Fire TV Cube).
+Draws the phone's doodles and photos over whatever is on the TV, then lets go. That is all it does: browsing and
+playing on the TV are the mimir tv app's ([app/](../app), built for Android TV), which can't draw over other apps.
+This app has no screen and no home-screen icon; mimir-tv starts it over the TV's network debugging when a message
+comes, and it stops by itself after a quiet spell. Without it, the phone's Draw on the TV says it is still being built.
 
 ## Install
 
@@ -21,15 +20,14 @@ serves it at `<mimir-tv address>/tv/app.apk` once it is built (see Build).
 2. Install **Downloader** (by AFTVnews) from the TV's app store.
 3. Open Downloader, type the address mimir-tv's Settings page shows on its **TV app** card, for example
    `http://192.168.1.20:8723/tv/app.apk`, and choose Install.
-4. Open **mimir-tv** from the TV's apps. The first time it asks where mimir-tv is: type the same address without
-   `/tv/app.apk` (e.g. `192.168.1.20:8723`), then Connect.
+4. Nothing to open: it has no icon. Build it with `MIMIR_TV_URL=<mimir-tv address> ./build.sh` so it knows where mimir-tv is.
 
 ### With a computer (adb)
 
 1. Turn on developer mode and USB/network debugging on the TV (Settings → Device Preferences → Developer options).
 2. `adb connect <tv-ip>:5555`, accept the prompt on the TV, then `adb install -r mimir-tv.apk`.
 
-To change the address later: when mimir-tv is not answering the app says so; press OK to type another one.
+To change the address later: build again with the new `MIMIR_TV_URL` and install it over the old one.
 With a domain of your own the address can be a name, such as `https://lan.home.example.com`
 ([Your own domain with Cloudflare](https://gist.github.com/shrshk/58b710264907d1e229675a2313f24b0e)).
 
