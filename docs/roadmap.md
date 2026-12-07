@@ -1,0 +1,192 @@
+# Roadmap
+
+Ideas we mean to build, roughly in order. Each says what it is for, how it could work, and what is still open.
+
+## Stream shows that keep playing
+
+**Why.** On 2026-12-04 a followed show's season failed to play in every app (Jellyfin 500). Five things lined up, and
+any one of them caught early would have stopped it:
+
+1. The source moved the season's files. A `.strm` file keeps the link from the day it was written, so the move
+   broke all 8 episodes at once.
+2. The hourly job that rewrites links had failed for two days (macOS stopped mimir-tv reading `~/Documents`, where
+   the media lives), and nothing said so.
+3. The library had two copies of the show: an old one (only that season, now dead) and the source's main copy as
+   "(2)". The apps played the old one.
+4. The source numbers two episodes the same; one file overwrote the other, so 2 of 165 episodes are missing.
+5. The player said only "500": nobody could tell a moved file from a broken server.
+
+**1. Resolve at play time (the main fix).** A `.strm` line names the episode, not only its link: the show's page and
+the episode's key (season, number, title) beside the link. The resolver plays the link; on a 4xx it reads the show's
+listing again (cached), finds the same episode by its key, plays that, and records the new link for the next write.
+Links still come only from the source's own listing, so the resolver still cannot be pointed anywhere else. A moved
+season then heals on its first play, without waiting for a job.
+
+**2. One copy of each show.** Adding a show that is already followed under the same name (or the same source page)
+offers the one there instead of making "(2)". A check finds existing pairs; it keeps the copy whose links play and
+moves the other to the Trash (after asking, the first time).
+
+**3. Episode keys that never collide.** `write_show` never writes over a file holding a different episode. When the
+source repeats a number, the later one takes the next free number in that season, and the run notes it.
+
+**4. Say when something breaks (no personal data in the message).** A job that fails twice in a row sends one
+notification through the house's ntfy, then one when it recovers. A nightly check plays a few episodes of each
+followed show through the resolver and reports shows whose links fail. The Jobs page shows both.
+
+**5. No folder macOS guards.** Move the media root out of `~/Documents` (for example to
+`~/Library/Application Support/mimir-tv/media`), so a launchd service never needs a privacy grant. Jellyfin knows
+items by their path, so the move must carry watched state and favourites across (Jellyfin's path substitution, or a
+migration that re-links by provider id), and is tried on a copy first. Until then, setup checks that it can read and
+write the media root, and the Jobs page says so when it cannot.
+
+**6. Errors a person can act on.** When a stream fails, mimir-tv's player and the TV say why in plain words
+("the source no longer has this episode; trying again in an hour") instead of a bare 500.
+
+**Order.** 4 first (a day; it would have caught this on the first failed hour), then 1 and 3 (the real fix, with
+tests for a moved link, a repeated number and a dead copy), then 2, 5 and 6.
+
+## Subtitles for stream films
+
+**Why.** A film on disk usually comes with its subtitles. A film from a stream source has none, so English films on
+My list play without them.
+
+**Fetch.** When a film is added to My list, ask Jellyfin to find English subtitles for it and download the best match
+(`GET /Items/{id}/RemoteSearch/Subtitles/eng`, then `POST /Items/{id}/RemoteSearch/Subtitles/{subtitleId}`). This
+needs a subtitle provider plugin in Jellyfin (OpenSubtitles, or Subbuzz for several sites) and the library's
+"Download subtitles: English" option. Jellyfin's daily "Download missing subtitles" task retries what found nothing.
+Jellyfin keeps the `.en.srt` beside the item, so every app shows it.
+
+**Sync.** A file on disk is matched by its hash, so its subtitles fit. A stream is matched only by IMDb id and title,
+and its cut or frame rate can differ (23.976 against 25 fps, a missing intro), so the timing drifts. Fix it on the
+Mac before anyone watches:
+
+1. Pull the stream's audio with ffmpeg (Jellyfin's own), mono 16 kHz. A few minutes from the start, middle and end
+   may be enough; the whole film is surest.
+2. Align the subtitles to the speech in that audio. [ffsubsync](https://github.com/smacke/ffsubsync) (voice activity
+   against subtitle timing; offset only) or [alass](https://github.com/kaegi/alass) (also splits, so it handles a
+   cut and a frame-rate change). Both run locally.
+3. Accept the result only if it is confident (ffsubsync's score, alass's fit); else keep the next candidate from the
+   search and try again, then fall back to the unsynced file.
+4. Write the synced `.en.srt` beside the item and refresh it in Jellyfin.
+
+**In the player: CC** (user, 2026-12-07). English only for now.
+1. A CC button in mimir tv's player (phone, TV web shell, Mac). It lists the title's English subtitle tracks
+   (embedded or the `.en.srt` beside it) and Off; the choice is kept per device.
+2. No English track: the button offers "Find English subtitles". mimir-tv searches (as in Fetch), downloads the best
+   match, syncs it to this title's audio (as in Sync), and the player picks it up without starting over. A progress
+   line shows while it works (a sync can take minutes).
+3. Nothing found, or no candidate syncs with confidence: the player says so plainly ("No English subtitles could be
+   found and synced for this title"), and offers nothing half-right.
+
+**Open.**
+- Which tool fits best: try both on a handful of films and compare by ear at three points in each.
+- How much audio is enough, and how long a run takes on the Air.
+- Whether a stream's link stays valid long enough to pull the audio, and how many streams the source allows at once.
+- Privacy: the search sends a film's IMDb id and title to the subtitle site. Nothing else leaves the network.
+- Needs an account on the subtitle site, kept in 1Password.
+
+## Profiles for friends, over Tailscale
+
+**Why.** Let a friend watch part of the library from their own home, with their own profile, without seeing the rest.
+
+**Profiles (Jellyfin users).** One Jellyfin user per friend, made by a script so it is the same every time:
+
+- Library access by list, never "all libraries": `Policy.EnableAllFolders = false` and `EnabledFolders` set to the
+  shared ones (for example Movies). Personal libraries (home videos, photos) are never on the list.
+- Not an admin; no deleting, no remote control of other sessions, no downloads unless chosen.
+- A cap on streams at once (`MaxActiveSessions`) and on bitrate for remote play (`RemoteClientBitrateLimit`), so the
+  Air's upload and CPU still serve the house first. Prefer direct play; the Air transcodes slowly.
+- A content rating limit where needed (`MaxParentalRating`).
+- Each friend's watched state, resume points and favourites are their own, as in every Jellyfin profile.
+- The password is set once by the friend, or made and kept in 1Password; it is never in git or a chat.
+
+**Network (Tailscale node sharing).** Share the Air, not the tailnet: Tailscale's "Share" on the Air's machine sends
+an invite; the friend accepts it in their own tailnet and sees only that one machine. Then narrow it with the
+tailnet's access rules: `autogroup:shared` may reach the Air on Jellyfin's port (8096) and nothing else (no SSH, no
+mimir-tv, no Immich). Optional: `tailscale serve` (inside the tailnet only, not Funnel) puts Jellyfin behind HTTPS
+on the Air's tailnet name, which iOS apps prefer. No port opened to the internet; no Funnel; no Cloudflare Tunnel.
+
+**What the friend uses.** Jellyfin's own apps (Jellyfin, Infuse, Swiftfin, Streamyfin) with the Air's tailnet name
+and their login. mimir-tv stays ours: it signs in with the house's API key, so it is not shared. Profiles inside
+mimir-tv (and the new app) can come later, by signing in as a Jellyfin user instead of the key.
+
+**Steps.**
+1. A script, `scripts/add-friend.sh <name> <library>…`: creates the user, sets the policy above, prints the
+   steps to share the machine. Idempotent; a second run fixes drift. `--remove` deletes the user.
+2. The tailnet access rules for `autogroup:shared`, written once, checked with `tailscale` from a test node.
+3. A test profile end to end: sign in from a device on another tailnet, check it lists only the shared libraries,
+   plays a film, and cannot reach SSH, mimir-tv or Immich.
+4. setup.md: a short "Share with a friend" section.
+
+**Open.**
+- Stream libraries can be shared. Their `.strm` files point at the resolver by its home-network name, which a
+  friend's device cannot reach; a client that opens a `.strm` URL itself would fail. Either have Jellyfin fetch the
+  stream and pass it on (remux for friends' profiles), or give the resolver a name the shared machine answers on and
+  let `autogroup:shared` reach its port too. Test both with a friend's profile before choosing.
+- The Air's upload speed: how many remote 1080p streams it carries; maybe a lower default bitrate for friends.
+- Who can add to a shared library (only us, for now).
+- Activity: Jellyfin's dashboard shows what friends play; decide whether to keep that log and for how long.
+
+## Stream: pick the provider
+
+**Why.** The stream add-on is built around one kind of provider: a catalogue site whose shows and films become
+`.strm` files. Live channels from an IPTV service sit in a separate part (Live TV's own playlist), set up another way.
+A house should be able to choose what feeds Stream, and use more than one at once.
+
+**Plan.**
+1. A provider type picked in Settings when adding a source: a catalogue site (as today), an IPTV service (an M3U
+   playlist link, or an Xtream-style login with its server, name and password), and room for more types later.
+   Each type is a small module with the same jobs: sign in, list sections, search, and give a playable link.
+2. Names: the owner names each provider when adding it. Left blank, the first is "Stream", the next "Stream B",
+   then "Stream C". The name is what Search and Home rows show and what its Jellyfin libraries are called ("<name>",
+   "<name> Movies", "<name> Live"); its id stays fixed, so renaming later renames its libraries (and their place in
+   friends' accounts and the private list) without re-adding anything.
+3. Logins stay in the vault (`vault.py`: AES-GCM in mimir-tv's own database, the key in the Mac's Keychain, so a
+   copy of the database alone holds nothing readable); nothing is printed or logged.
+   **Admin: what the house watches with** (user, 2026-12-07). One owner-only page in the app (Settings › Sources,
+   home door only) lists two kinds, each added, changed and removed there:
+   - **Subscriptions** (the streaming apps on the TV: Netflix, Prime Video and the like). No login is kept: mimir tv
+     only opens the app on the TV or phone. The page picks which ones the house has (today the `streaming_apps`
+     setting, edited by hand), which drives "On my apps", the app links on title pages and what search offers.
+   - **Stream providers** (a catalogue site, an IPTV service): their logins are kept, in the vault only, as below.
+
+   **Provider logins.** For a catalogue site or an IPTV service alike:
+   - Add: type, name, then the fields that type needs (server, user name, password, or a playlist link); saved
+     straight into the vault, checked by a test sign-in before it is kept.
+   - Change: the page shows which fields are set (never their values, not even the password's length); a field left
+     blank keeps what is saved, a field typed over replaces it.
+   - Remove: deletes the vault entry and stops that provider; its libraries go only when the owner asks.
+   - The API never returns a secret. A house profile and a friend get 403/404, as the friends' admin does.
+4. What each type gives lands where it fits: on-demand films and series as `.strm` files in the Stream libraries
+   (resolved fresh at play time, as today), live channels in Live TV with their guide. Search and Home rows show each
+   provider's results under its own name.
+5. Private by default: a new provider's libraries stay out of friends' accounts until the owner shares them
+   (`jf-friend.py` and the Friends page), and the private-library list covers its live channels.
+6. The same title from two providers is one card (decided 2026-12-06): matched by its TMDB id when both know it,
+   else by title and year. Its page plays the better link first (one that plays here without transcoding, then the
+   higher quality, then the provider that has answered fastest lately) and lists the other providers as alternatives.
+7. Test with a real IPTV login before it ships (the owner is getting one): channels, guide, on-demand, catch-up if the
+   service has it, and playback on the phone, the TV app and a Chromecast.
+
+**Open.** Whether an IPTV service's on-demand films should join the Stream libraries or keep their own; limits a
+service puts on streams at once.
+
+## Home server: one place for its automation
+
+**Why.** The server Mac runs about 20 launchd agents and a dozen helper scripts, added one service at a time, with
+three naming schemes (`com.shrshk.*`, `dev.mimir-*`, `dev.mimir.*`), leftovers (`.bak`, `.disabled`, Homebrew's own
+Colima agent beside ours) and no shared view of what runs, when, or whether it worked.
+
+**Plan.**
+1. Inventory: each agent's job, schedule, log and owner service; drop the dead ones.
+2. One naming scheme, one folder for the scripts (kept in a repo, no secrets: they read 1Password at run time), one
+   log folder, and one status page (mimir-tv's Jobs view already shows some of them).
+3. Start order: what needs the external drive (photos, the Movies library, the containers) waits for it.
+
+**Drive watcher (first job to add).** The external drive is exFAT, read by macOS's FSKit driver, which sometimes lets
+it go while it stays plugged in (twice on 2026-12-04, nothing in the system log). When it does, the containers' share
+of it goes stale ("Bad file descriptor") until Colima restarts, and a Jellyfin scan meanwhile could drop the Movies
+library's items. Every minute: if the drive is plugged in and not mounted, mount it; if the photo server then cannot
+read it, restart Colima (decide whether that restart runs unattended or asks first). Drafted as
+`drive-watch.sh` + `dev.mimir.drive-watch.plist`, not installed. Also: find why it drops (sleep? the driver?);
+reformatting to APFS would end it, at the cost of Windows access.
