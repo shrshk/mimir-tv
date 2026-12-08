@@ -639,14 +639,6 @@ test "a pasted message that isn't an invite, or an invite already used, says so"
   expect text "join-error" == "This invite was used or has ended. Ask for a new one."
   expect state server == ""
 
-test "the owner hides a title from friends on its page"
-  at "/title/m1"
-  clock data
-  expect text "hide-friends" == "Hide from Friends"
-  tap "hide-friends"
-  clock data
-  expect text "hide-friends" == "Hidden from Friends"
-
 test "on a TV, a phone's Play on TV opens the player on that TV"
   prefer platform tvos
   clock data

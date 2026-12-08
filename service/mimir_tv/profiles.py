@@ -11,7 +11,7 @@ At the friend door:
   "Authorization: Bearer <token>" or, for players and images that can't send headers, ?mt=<token>;
 - an administrator can't sign in (the owner uses the home door);
 - the request runs as that Jellyfin user (current): Jellyfin itself then decides what they may see (their
-  libraries, the mimir-hidden and mimir-share-* tags) and keeps their own Continue watching, Next up and My list.
+  libraries) and keeps their own Continue watching, Next up and My list.
 
 At the home door (the owner's devices), no session is the owner, as before. Another profile of the house (a Jellyfin
 user that isn't a friend's: jf-friend.py gives every friend's account the mimir-hidden blocked tag) signs in there the

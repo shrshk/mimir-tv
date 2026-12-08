@@ -154,12 +154,13 @@ def test_the_owner_adds_a_friend_with_the_libraries_picked_and_never_a_private_o
     c, fake, _, _ = setup
     amy = add(c)
     assert amy | {"id": ""} == {
-        "id": "", "name": "amy", "libraries": ["Movies", "Stream"], "only_shared": False, "enabled": True, "mbps": 8,
+        "id": "", "name": "amy", "libraries": ["Movies", "Stream"], "enabled": True, "mbps": 8,
         "last_seen": "", "invited": False,
     }  # fmt: skip
     policy = fake.users[amy["id"]]["Policy"]
     assert policy["EnabledFolders"] == [FOLDERS["Movies"], FOLDERS["Stream"]] and not policy["EnableAllFolders"]
     assert policy["BlockedTags"] == ["mimir-hidden"] and policy["IsHidden"] and not policy["IsAdministrator"]
+    assert policy["AllowedTags"] == []  # whole libraries, never single titles
     assert not policy["EnableContentDownloading"] and policy["MaxActiveSessions"] == 2
     listing = c.get("/api/friends").json()
     assert listing["libraries"] == ["Movies", "Stream"]  # Family is never offered
@@ -247,34 +248,14 @@ def test_removing_a_friend_deletes_their_account_and_ends_everything(setup):
     assert c.get("/api/friends").json()["friends"] == []
 
 
-def test_libraries_speed_and_only_shared_change(setup):
+def test_libraries_and_speed_change_and_an_old_titles_only_setting_is_cleared(setup):
     c, fake, _, _ = setup
     amy = add(c)
-    r = c.patch(f"/api/friends/{amy['id']}", json={"libraries": ["Stream"], "mbps": 4, "only_shared": True})
-    assert r.json()["libraries"] == ["Stream"] and r.json()["mbps"] == 4 and r.json()["only_shared"] is True
+    fake.users[amy["id"]]["Policy"]["AllowedTags"] = ["mimir-share-amy"]  # set by the old "only titles I share"
+    r = c.patch(f"/api/friends/{amy['id']}", json={"libraries": ["Stream"], "mbps": 4})
+    assert r.json()["libraries"] == ["Stream"] and r.json()["mbps"] == 4
     policy = fake.users[amy["id"]]["Policy"]
-    assert policy["AllowedTags"] == ["mimir-share-amy"] and policy["BlockedTags"] == ["mimir-hidden"]
-
-
-def test_a_title_hidden_from_friends_takes_its_episodes_with_it_and_unhides_again(setup):
-    c, fake, _, _ = setup
-    r = c.post("/api/friends/title", json={"id": SHOW, "hidden": True})
-    assert r.json()["hidden"] is True
-    assert all("mimir-hidden" in fake.items[i]["Tags"] for i in (SHOW, EP1, EP2))
-    assert fake.items[FILM]["Tags"] == []
-    c.post("/api/friends/title", json={"id": SHOW, "hidden": False})
-    assert all("mimir-hidden" not in fake.items[i]["Tags"] for i in (SHOW, EP1, EP2))
-
-
-def test_a_title_is_shared_with_an_only_shared_friend(setup):
-    c, fake, _, _ = setup
-    add(c, "bo")  # sees everything in their libraries: not listed for sharing
-    amy = add(c, only_shared=True)
-    state = c.get(f"/api/friends/title/{FILM}").json()
-    assert state == {"hidden": False, "friends": [{"id": amy["id"], "name": "amy", "shared": False}], "kind": "Movie"}
-    r = c.post("/api/friends/title", json={"id": FILM, "friend": amy["id"], "shared": True})
-    assert r.json()["friends"][0]["shared"] is True and fake.items[FILM]["Tags"] == ["mimir-share-amy"]
-    assert c.post("/api/friends/title", json={"id": FILM, "friend": OWNER, "shared": True}).status_code == 404
+    assert policy["AllowedTags"] == [] and policy["BlockedTags"] == ["mimir-hidden"]
 
 
 def test_a_friend_signs_in_their_tv_with_its_quick_connect_code_as_themselves(setup):

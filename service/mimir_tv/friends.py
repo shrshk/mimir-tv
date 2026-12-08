@@ -1,10 +1,12 @@
 """Friends: the owner's admin for friends' Jellyfin accounts (the app's Settings > Friends, at home), their invites,
 and a friend signing in their TV with a code.
 
-A friend's account is a Jellyfin user that isn't an administrator and blocks the mimir-hidden tag: what
-jf-friend.py makes and what this makes, with the same policy (hidden from the login screen, only the libraries named,
-no downloads, deletes or management, a bitrate cap, 2 streams at once). Nothing here reads or changes any other
-account, and the private libraries (Settings: private_libraries) are never offered or given.
+A friend's account is a Jellyfin user that isn't an administrator and blocks the mimir-hidden tag (the mark that
+tells a friend's account from a house profile): what jf-friend.py makes and what this makes, with the same policy
+(hidden from the login screen, no downloads, deletes or management, a bitrate cap, 2 streams at once). What a friend
+sees is whole libraries, picked per friend: never single titles. To share part of one, make it a library of its own
+in Jellyfin. Nothing here reads or changes any other account, and the private libraries (Settings:
+private_libraries) are never offered or given.
 
 Admin routes answer only at the home door and only to the owner (a house profile gets 403); the friend door doesn't
 list them, so friends get 404. Turning a friend off or removing them ends their sessions, cast links and invites at
@@ -18,7 +20,6 @@ or when a new one is made. POST /api/join at the friend door takes it: a fresh r
 """
 
 import hashlib
-import re
 import secrets
 import sqlite3
 import threading
@@ -37,14 +38,9 @@ from mimir_tv.jellyfin import JellyfinError
 
 HIDDEN = "mimir-hidden"
 NAME = r"^[A-Za-z0-9][A-Za-z0-9 ._@-]{0,39}$"
-ID = r"^[0-9a-f]{32}$"
 INVITE_DAYS = 7
 JOINS, JOIN_WINDOW = 10, 600  # join tries an address may make in the window
 TAILSCALE_API = "https://api.tailscale.com/api/v2"
-
-
-def share_tag(name: str) -> str:
-    return f"mimir-share-{name.lower()}"
 
 
 def digest(code: str) -> str:
@@ -139,22 +135,13 @@ class Tailscale:
 class NewFriend(BaseModel):
     name: str = Field(pattern=NAME)
     libraries: list[str] = Field(max_length=50)
-    only_shared: bool = False
     mbps: int = Field(8, ge=1, le=100)
 
 
 class Change(BaseModel):
     libraries: list[str] | None = Field(None, max_length=50)
     enabled: bool | None = None
-    only_shared: bool | None = None
     mbps: int | None = Field(None, ge=1, le=100)
-
-
-class TitleChange(BaseModel):
-    id: str = Field(pattern=ID)
-    hidden: bool | None = None  # from every friend
-    friend: str | None = Field(None, max_length=64)  # share with (or stop sharing with) this only-shared friend
-    shared: bool | None = None
 
 
 class Join(BaseModel):
@@ -233,7 +220,6 @@ def router(
             "id": u["Id"],
             "name": u.get("Name") or "",
             "libraries": sorted(by_id[i] for i in p.get("EnabledFolders") or [] if i in by_id),
-            "only_shared": bool(p.get("AllowedTags")),
             "enabled": not p.get("IsDisabled"),
             "mbps": round((p.get("RemoteClientBitrateLimit") or 0) / 1e6),
             "last_seen": (u.get("LastActivityDate") or "")[:10],
@@ -280,7 +266,7 @@ def router(
             "EnableAllFolders": False,
             "EnabledFolders": [known[n] for n in wanted],
             "BlockedTags": [HIDDEN],
-            "AllowedTags": [share_tag(body.name)] if body.only_shared else [],
+            "AllowedTags": [],
             "EnableAllChannels": False,
             "EnabledChannels": [],
             "EnableLiveTvAccess": False,
@@ -311,13 +297,15 @@ def router(
         if body.libraries is not None:
             known = folders()
             policy["EnabledFolders"] = [known[n] for n in checked(body.libraries, known)]
-        if body.only_shared is not None:
-            policy["AllowedTags"] = [share_tag(u["Name"])] if body.only_shared else []
         if body.mbps is not None:
             policy["RemoteClientBitrateLimit"] = body.mbps * 1_000_000
         if body.enabled is not None:
             policy["IsDisabled"] = not body.enabled
-        policy |= {"IsAdministrator": False, "BlockedTags": sorted({*(policy.get("BlockedTags") or []), HIDDEN})}
+        policy |= {
+            "IsAdministrator": False,
+            "AllowedTags": [],
+            "BlockedTags": sorted({*(policy.get("BlockedTags") or []), HIDDEN}),
+        }
         admin("POST", f"/Users/{user_id}/Policy", body=policy)
         if body.enabled is False:
             cut_off(user_id)
@@ -360,57 +348,6 @@ def router(
             days=INVITE_DAYS,
         )
         return {"text": text, "link": join, "tailscale": made[1] if made else ""}
-
-    @api.get("/api/friends/title/{item_id}")
-    def title_state(item_id: str, request: Request):
-        """Whether a title is hidden from every friend, and the only-shared friends it is shared with."""
-        owner(request)
-        if not re.fullmatch(ID, item_id):
-            raise HTTPException(404)
-        t = profiles.current.set(None)
-        try:
-            kind, tags = jf.tags_of(item_id)
-        except JellyfinError as e:
-            raise HTTPException(502, "Jellyfin didn't answer") from e
-        finally:
-            profiles.current.reset(t)
-        only = [u for u in friends() if (u.get("Policy") or {}).get("AllowedTags")]
-        return {
-            "hidden": HIDDEN in tags,
-            "friends": [
-                {"id": u["Id"], "name": u["Name"], "shared": share_tag(u["Name"]) in tags}
-                for u in sorted(only, key=lambda u: u["Name"].lower())
-            ],
-            "kind": kind,
-        }
-
-    def retag(item_id: str, add: set[str], remove: set[str]) -> None:
-        """The title and, for a show or a collection, everything in it (Jellyfin's lists show an only-shared friend
-        only tagged items)."""
-        me = jf.user_as_owner()
-        ids = [item_id] + [
-            c["Id"]
-            for c in (admin("GET", "/Items", {"ParentId": item_id, "Recursive": "true", "userId": me}) or {}).get(
-                "Items"
-            )
-            or []
-        ]
-        for i in ids:
-            full = admin("GET", f"/Items/{i}", {"userId": me})
-            tags = [x for x in full.get("Tags") or [] if x not in remove]
-            tags += [x for x in sorted(add) if x not in tags]
-            if tags != (full.get("Tags") or []):
-                admin("POST", f"/Items/{i}", body=full | {"Tags": tags})
-
-    @api.post("/api/friends/title")
-    def change_title(body: TitleChange, request: Request):
-        owner(request)
-        if body.hidden is not None:
-            retag(body.id, {HIDDEN} if body.hidden else set(), set() if body.hidden else {HIDDEN})
-        if body.friend and body.shared is not None:
-            tag = share_tag(friend(body.friend)["Name"])
-            retag(body.id, {tag} if body.shared else set(), set() if body.shared else {tag})
-        return title_state(body.id, request)
 
     # The friend door's own: an invite becomes a session.
 

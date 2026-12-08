@@ -53,7 +53,6 @@ VIEWS = {
     KID: ["movies"],
 }  # the libraries each account has
 POLICY = {FRIEND: {"BlockedTags": ["mimir-hidden"], "AllowedTags": []}, OWNER: {"IsAdministrator": True}}
-TAGS: dict[str, list[str]] = {}  # item id → its tags (a show's tags cover its episodes)
 SEEN_BY = {u: {i for i, lib in LIBRARY.items() if lib in v} for u, v in VIEWS.items()}
 RESUME = {OWNER: [FAMILY], FRIEND: [EP1], KID: [FILM]}
 USERS = [  # Jellyfin's /Users: jf-friend.py's accounts block the mimir-hidden tag; any account may be hidden
@@ -129,7 +128,7 @@ def fake(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"Items": []})
     if p == "/Items" and "Ids" in q:  # like the real Jellyfin: a lookup by id ignores the user's library limits
         found = ITEMS.get(q["Ids"]) or ({"Id": SHOW, "Name": "A Show", "Type": "Series"} if q["Ids"] == SHOW else None)
-        return httpx.Response(200, json={"Items": [found | {"Tags": TAGS.get(found["Id"], [])}] if found else []})
+        return httpx.Response(200, json={"Items": [found] if found else []})
     if p.startswith("/Users/") and p.split("/")[2] in POLICY and len(p.split("/")) == 3:
         return httpx.Response(200, json={"Id": p.split("/")[2], "Policy": POLICY[p.split("/")[2]]})
     if p == "/UserViews":
@@ -167,7 +166,6 @@ def fake(request: httpx.Request) -> httpx.Response:
 
 @pytest.fixture
 def app(tmp_path):
-    TAGS.clear()
     POLICY[FRIEND] = {"BlockedTags": ["mimir-hidden"], "AllowedTags": []}
     CALLS.clear()
     SIGNED_OUT.clear()
@@ -407,23 +405,6 @@ def test_the_gate_is_not_on_the_friend_door(app):
     assert c.get("/api/gate", headers=friend | {"X-Forwarded-Uri": "/System/Info/Public"}).status_code == 404
 
 
-def test_a_hidden_show_hides_its_episodes_from_friends(app):
-    c, _ = app
-    token = signed_in(c)["Authorization"].split()[1]
-    TAGS[SHOW] = ["mimir-hidden"]  # jf-friend.py hide: on the show only
-    assert c.get(f"/api/jf/play/{EP1}?mt={token}", headers=FRIEND_DOOR, follow_redirects=False).status_code == 404
-    assert gate(c, f"/Videos/{EP1}/stream", FRIEND_TOKEN) == 403
-
-
-def test_a_friend_who_sees_only_shared_titles_gets_a_shared_shows_episodes_and_nothing_else(app):
-    c, _ = app
-    POLICY[FRIEND] = {"BlockedTags": ["mimir-hidden"], "AllowedTags": ["mimir-share-amy"]}
-    token = signed_in(c)["Authorization"].split()[1]
-    TAGS[SHOW] = ["mimir-share-amy"]
-    assert c.get(f"/api/jf/play/{EP1}?mt={token}", headers=FRIEND_DOOR, follow_redirects=False).status_code == 302
-    assert c.get(f"/api/jf/play/{FILM}?mt={token}", headers=FRIEND_DOOR, follow_redirects=False).status_code == 404
-
-
 def test_a_friend_casts_only_to_the_jellyfin_app_on_their_own_tv(app):
     c, _ = app
     friend = signed_in(c)
@@ -509,8 +490,6 @@ def test_the_cast_door_mints_only_a_provider_title_the_friend_may_see(app):
     assert c.post("/api/jf/cast", json={"id": FAMILY}, headers=friend).status_code == 404  # not theirs
     r = c.post("/api/jf/cast", json={"id": FILM}, headers=friend)  # a local file: it would need the home upload
     assert r.status_code == 409 and "Tailscale" in r.text
-    TAGS[STREAM_FILM] = ["mimir-hidden"]
-    assert c.post("/api/jf/cast", json={"id": STREAM_FILM}, headers=friend).status_code == 404
     assert c.post("/api/jf/cast", json={"id": STREAM_FILM}, headers=FRIEND_DOOR).status_code == 401
 
 

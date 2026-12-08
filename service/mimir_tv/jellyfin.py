@@ -38,8 +38,7 @@ class Jellyfin:
             transport=transport,
         )
         self._user = ""
-        self._views: dict[str, tuple[float, set[str], set[str], set[str]]] = {}  # a friend's libraries, blocked
-        # and allowed tags, for a few minutes
+        self._views: dict[str, tuple[float, set[str]]] = {}  # a friend's libraries, for a few minutes
         self._seen: dict[tuple[str, str], tuple[float, bool]] = {}  # (friend, item) → may they, for a few minutes
         self._tokens: dict[str, tuple[float, dict | None]] = {}  # a client's token → its user, for a few minutes
 
@@ -277,15 +276,6 @@ class Jellyfin:
         finally:
             current.reset(t)
 
-    def tags_of(self, item_id: str) -> tuple[str, set[str]]:
-        """An item's kind and tags, its show's tags included (a show hidden or shared covers its episodes)."""
-        found = self._owner("GET", "/Items", {"Ids": item_id, "Fields": "Tags"}).get("Items") or [{}]
-        tags = set(found[0].get("Tags") or [])
-        if found[0].get("SeriesId"):
-            show = self._owner("GET", "/Items", {"Ids": found[0]["SeriesId"], "Fields": "Tags"}).get("Items") or [{}]
-            tags |= set(show[0].get("Tags") or [])
-        return found[0].get("Type") or "", tags
-
     def visible(self, item_id: str) -> bool:
         """Whether the signed-in friend may reach this item (the owner may reach everything). Jellyfin applies a
         user's libraries to lists and search but not to a lookup or a stream by id, so this checks the item's own
@@ -301,14 +291,8 @@ class Jellyfin:
             rules = self._views.get(p.id)
             if not rules or rules[0] < now:
                 found = (self._call("GET", "/UserViews", {"userId": p.id}) or {}).get("Items", [])
-                policy = self._owner("GET", f"/Users/{p.id}").get("Policy") or {}
-                rules = (now + 300, {v["Id"] for v in found}, set(policy.get("BlockedTags") or []))
-                rules = self._views[p.id] = (*rules, set(policy.get("AllowedTags") or []))
-            _, views, blocked, only = rules
-            ok = all(lib in views for lib, _ in self.libraries_of(item_id))
-            if ok and (blocked or only):
-                kind, tags = self.tags_of(item_id)
-                ok = not (tags & blocked) and (not only or kind == "Person" or bool(tags & only))
+                rules = self._views[p.id] = (now + 300, {v["Id"] for v in found})
+            ok = all(lib in rules[1] for lib, _ in self.libraries_of(item_id))
         except JellyfinError:
             ok = False
         self._seen[(p.id, item_id)] = (now + 300, ok)

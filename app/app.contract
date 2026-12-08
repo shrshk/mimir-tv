@@ -231,7 +231,6 @@ shape Friend
   id: string
   name: string
   libraries: string[]
-  onlyShared: bool
   enabled: bool
   mbps: number
   lastSeen: string
@@ -242,15 +241,6 @@ shape FriendsPage
   friends: Friend[]
   tailscale: bool
   appLink: string
-
-shape TitleShare
-  id: string
-  name: string
-  shared: bool
-
-shape TitleFriends
-  hidden: bool
-  friends: TitleShare[]
 
 // "Play on TV" as it reaches the app on a TV (tvlink.py): seq is when it came, state "linked" or "ended".
 shape LibraryPage
@@ -332,8 +322,8 @@ fn playerHref(tab: string, id: string): string = tab == "live" ? path("livePlaye
 fn isFolder(kind: string): bool = kind == "CollectionFolder" or kind == "Folder" or kind == "BoxSet" or kind == "UserView"
 fn cardHref(tab: string, c: Card): string = c.live ? playerHref(tab, c.id) : c.type == "Series" ? showHref(tab, c.id) : isFolder(c.type) ? path("library", c.id) : titleHref(tab, c.id)
 fn heading(name: string): string = name == "home" ? "mimir tv" : name == "search" ? "Search" : name == "mylist" ? "My list" : name == "live" ? "Live TV" : name == "alerts" ? "Alerts" : name == "friends" ? "Friends" : name == "join" ? "Join" : ""
-// One line about a friend under their name: off, their libraries, only shared titles, an invite waiting.
-fn friendLine(f: Friend): string = [f.enabled ? "" : "Off", f.libraries.length > 0 ? f.libraries.join(", ") : "No libraries", f.onlyShared ? "only shared titles" : "", f.invited ? "invite sent" : ""].filter(x => x != "").join(" · ")
+// One line about a friend under their name: off, their libraries, an invite waiting.
+fn friendLine(f: Friend): string = [f.enabled ? "" : "Off", f.libraries.length > 0 ? f.libraries.join(", ") : "No libraries", f.invited ? "invite sent" : ""].filter(x => x != "").join(" · ")
 
 component App
   state query = ""
@@ -353,7 +343,6 @@ component App
   // Friends (the owner's): the add form, the friend a Remove waits to be tapped again for, the last password made.
   state newFriend = ""
   state newLibs: string[] = []
-  state newOnly = false
   state removing = ""
   state shownPassword = ""
   // A friend's: the invite pasted on the Join page, and the code their TV's Jellyfin app shows.
@@ -414,8 +403,6 @@ component App
   derive friendError = pending(friendSaved) ? "" : failed(friendSaved) ? "mimir-tv didn't answer. Try again." : match friendSaved { case some(r) => r.error, case none => "" }
   mutation invited as shape InviteText refreshes friendsPage then shareInvite
   mutation passwordMade as shape Secret then showPassword
-  resource titleFriends = loadTitleFriends(base, top(nav).params.id) when base != "" and owner and isTitle(top(nav).name) as shape TitleFriends else empty()
-  mutation titleShared as shape SignReply refreshes titleFriends
   mutation joined as shape JoinReply then afterJoin
   derive joinError = pending(joined) ? "" : failed(joined) ? "mimir-tv didn't answer. Try again." : match joined { case some(r) => r.error, case none => "" }
   mutation tvSigned as shape SignReply
@@ -765,20 +752,15 @@ component App
     newFriend = v
   action toggleNewLib(name: string, on: bool)
     newLibs = on ? newLibs.concat([name]) : newLibs.filter(x => x != name)
-  action setNewOnly(on: bool)
-    newOnly = on
   action addFriend
     if newFriend.trim() != "" and not pending(friendSaved)
-      send friendSaved = addFriend(base, newFriend.trim(), newLibs, newOnly)
+      send friendSaved = addFriend(base, newFriend.trim(), newLibs)
       newFriend = ""
       newLibs = []
-      newOnly = false
   action setFriendLib(id: string, libs: string[], name: string, on: bool)
     send friendSaved = setFriendLibraries(base, id, on ? libs.concat([name]) : libs.filter(x => x != name))
   action setFriendOn(id: string, on: bool)
     send friendSaved = setFriendFlag(base, id, "enabled", on)
-  action setFriendOnlyShared(id: string, on: bool)
-    send friendSaved = setFriendFlag(base, id, "only_shared", on)
   action inviteFriend(id: string)
     send invited = inviteFriend(base, id)
   action shareInvite
@@ -805,10 +787,6 @@ component App
     send friendSaved = removeFriend(base, id)
     removing = ""
     nav = back(nav)
-  action hideFromFriends(id: string, on: bool)
-    send titleShared = setTitleHidden(base, id, on)
-  action shareWithFriend(id: string, friendId: string, on: bool)
-    send titleShared = setTitleShared(base, id, friendId, on)
   // A friend's: join with an invite, and sign in their TV.
   action openJoin
     nav = push(nav, path("join"))
@@ -1527,9 +1505,6 @@ component App
                             text lib flex=1
                             input type="checkbox" switch checked=newLibs.includes(lib) change=toggleNewLib(lib)
                               testId=`new-lib-${lib}`
-                        row aria-label="Only titles I share"
-                          text "Only titles I share" flex=1
-                          input type="checkbox" switch checked=newOnly change=setNewOnly testId="new-only"
                         row
                           button press=addFriend testId="add-friend" disabled=(newFriend.trim() == "" or pending(friendSaved))
                             text (pending(friendSaved) ? "Adding…" : "Add Friend")
@@ -1550,12 +1525,8 @@ component App
                                 text lib flex=1
                                 input type="checkbox" switch checked=f.libraries.includes(lib)
                                   change=setFriendLib(f.id, f.libraries, lib) testId=`lib-${lib}`
-                            row aria-label="Only titles I share"
-                              text "Only titles I share" flex=1
-                              input type="checkbox" switch checked=f.onlyShared change=setFriendOnlyShared(f.id)
-                                testId="only-shared"
                             footer
-                              text "With this on, they see only titles you share from a title's page."
+                              text "They see everything in the libraries you turn on, and nothing else."
                           section
                             header
                               text "Invite"
@@ -1804,15 +1775,6 @@ component App
                                 text `Cast to ${cast.device}`
                             if tvNote != ""
                               text tvLine font="-exact-footnote" color="-exact-secondary-label" testId="tv-note"
-                            if owner and not tv and isTitle(top(nav).name) and not failed(titleFriends)
-                              row gap=8 flex-wrap="wrap" testId="title-friends"
-                                button press=hideFromFriends(page.id, not titleFriends.hidden) buttonStyle="bordered"
-                                  aria-pressed=titleFriends.hidden testId="hide-friends"
-                                  text (titleFriends.hidden ? "Hidden from Friends" : "Hide from Friends")
-                                for tf in titleFriends.friends key=tf.id
-                                  button press=shareWithFriend(page.id, tf.id, not tf.shared) buttonStyle="bordered"
-                                    aria-pressed=tf.shared testId=`share-${tf.id}`
-                                    text (tf.shared ? `Shared with ${tf.name}` : `Share with ${tf.name}`)
                             if page.progress > 0 and not page.played
                               button press=forget(page.id) buttonStyle="borderless" testId="forget"
                                 text "Remove from Continue watching"

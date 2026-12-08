@@ -91,7 +91,7 @@ async function act(base: string, method: string, path: string, body?: unknown) {
 }
 
 type RawFriend = {
-  id: string; name: string; libraries: string[]; only_shared: boolean; enabled: boolean; mbps: number;
+  id: string; name: string; libraries: string[]; enabled: boolean; mbps: number;
   last_seen: string; invited: boolean;
 };
 
@@ -226,18 +226,17 @@ const sources: Sources = {
     return {
       libraries: r.libraries,
       friends: r.friends.map((f) => ({
-        id: f.id, name: f.name, libraries: f.libraries, onlyShared: f.only_shared, enabled: f.enabled, mbps: f.mbps,
+        id: f.id, name: f.name, libraries: f.libraries, enabled: f.enabled, mbps: f.mbps,
         lastSeen: f.last_seen, invited: f.invited,
       })),
       tailscale: r.tailscale,
       appLink: r.app_link,
     };
   },
-  addFriend: async ([base, name, libraries, onlyShared]) =>
-    act(base, 'POST', '/api/friends', { name, libraries, only_shared: onlyShared }),
+  addFriend: async ([base, name, libraries]) => act(base, 'POST', '/api/friends', { name, libraries }),
   setFriendLibraries: async ([base, id, libraries]) =>
     act(base, 'PATCH', `/api/friends/${encodeURIComponent(id)}`, { libraries }),
-  // field: "enabled" or "only_shared".
+  // field: "enabled".
   setFriendFlag: async ([base, id, field, on]) =>
     act(base, 'PATCH', `/api/friends/${encodeURIComponent(id)}`, { [field]: on }),
   removeFriend: async ([base, id]) => act(base, 'DELETE', `/api/friends/${encodeURIComponent(id)}`),
@@ -252,13 +251,6 @@ const sources: Sources = {
     if (!r.ok) throw new Error(`mimir-tv answered ${r.status}`);
     return { password: ((await r.json()) as { password: string }).password };
   },
-  loadTitleFriends: async ([base, id]) => {
-    const r = await get<{ hidden: boolean; friends: { id: string; name: string; shared: boolean }[] }>(
-      base, `/api/friends/title/${encodeURIComponent(id)}`);
-    return { hidden: r.hidden, friends: r.friends };
-  },
-  setTitleHidden: async ([base, id, hidden]) => act(base, 'POST', '/api/friends/title', { id, hidden }),
-  setTitleShared: async ([base, id, friend, shared]) => act(base, 'POST', '/api/friends/title', { id, friend, shared }),
   // A friend joins with their invite: the link (mimirtv://join?server=…&code=…) or the whole message pasted. The
   // server address comes from the invite; https only (plain http only on this device, for the test server).
   joinWith: async ([text], store) => {

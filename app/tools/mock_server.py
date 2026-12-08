@@ -219,10 +219,9 @@ PROFILES = [
 HOME_SESSIONS: dict[str, str] = {}  # token → profile name
 # The owner's friends (friends.py) and their invites: code "good-code-123" joins as Ana; TV code 123456 is showing.
 LIBRARIES = ["Movies", "Stream"]
-FRIENDS: dict[str, dict] = {"f1": {"id": "f1", "name": "Ana", "libraries": ["Movies"], "only_shared": False,
+FRIENDS: dict[str, dict] = {"f1": {"id": "f1", "name": "Ana", "libraries": ["Movies"],
                                    "enabled": True, "mbps": 8, "last_seen": "", "invited": False}}
 INVITES = {"good-code-123": "f1"}
-HIDDEN: set[str] = set()
 # A TV's sign-in code (tvlink.py): the second check finds it typed on the phone.
 PAIR_CHECKS = [0]
 OWNER_ONLY = ("/api/alerts", "/api/tv/", "/api/iptv", "/api/live", "/api/recs", "/api/streaming")
@@ -320,15 +319,8 @@ class Handler(BaseHTTPRequestHandler):
                 return True
             new = f"f{len(FRIENDS) + 1}"
             FRIENDS[new] = {"id": new, "name": body["name"], "libraries": sorted(body["libraries"]),
-                            "only_shared": body["only_shared"], "enabled": True, "mbps": 8, "last_seen": "", "invited": False}
+                            "enabled": True, "mbps": 8, "last_seen": "", "invited": False}
             self.json(FRIENDS[new])
-        elif path.startswith("/api/friends/title/"):
-            item = path.rsplit("/", 1)[1]
-            self.json({"hidden": item in HIDDEN, "friends": [], "kind": "Movie"})
-        elif method == "POST" and path == "/api/friends/title":
-            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
-            (HIDDEN.add if body.get("hidden") else HIDDEN.discard)(body["id"])
-            self.json({"hidden": body["id"] in HIDDEN, "friends": [], "kind": "Movie"})
         elif path.startswith("/api/friends/"):
             parts = path.split("/")
             f = FRIENDS.get(parts[3])

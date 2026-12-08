@@ -3,7 +3,7 @@
 A Chromecast can't sign in or send headers; it only fetches a URL. So the friend's phone, signed in at the friend door
 (profiles.py), asks POST /api/jf/cast and mimir-tv mints a link: a random 256-bit token, kept hashed, bound to that
 friend, one item and an expiry (the title's length + 2 hours). Its access check happens then: Jellyfin, asked as the
-friend, must show them the item (their libraries, the mimir-hidden and mimir-share-* tags).
+friend, must show them the item (it is in one of their libraries).
 
 The door is this module's own small app, in its own process on 127.0.0.1 (python -m mimir_tv.castdoor), published by
 Tailscale Funnel on a node of its own with a random name, under /c only. It answers just:
