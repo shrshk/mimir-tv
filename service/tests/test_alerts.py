@@ -57,6 +57,20 @@ def test_a_job_failing_twice_in_a_row_is_an_alert_with_what_to_do(tmp_path):
     assert "s3cret" not in alerts[1]["detail"] and "<link>" in alerts[1]["detail"]  # signed links never shown
 
 
+def test_a_dismissed_alert_stays_away_until_it_is_fixed_and_breaks_again(tmp_path):
+    report = [job("guide", "Guide: listings", 2, "boom"), job("backup", "Backup: settings", 3, "disk full")]
+    c, _ = client(tmp_path, report)
+    assert c.post("/api/alerts/dismiss", json={"ids": ["job:guide"]}).status_code == 204
+    assert [a["id"] for a in c.get("/api/alerts").json()["alerts"]] == ["job:backup"]  # seen: gone
+    assert [a["id"] for a in c.get("/api/alerts").json()["alerts"]] == ["job:backup"]  # still failing: still gone
+    report[0] = job("guide", "Guide: listings", 0)  # fixed
+    assert [a["id"] for a in c.get("/api/alerts").json()["alerts"]] == ["job:backup"]
+    report[0] = job("guide", "Guide: listings", 2, "boom", last_ok="2026-12-07T10:00:00+00:00")  # broke again
+    assert [a["id"] for a in c.get("/api/alerts").json()["alerts"]] == ["job:guide", "job:backup"]
+    assert c.post("/api/alerts/dismiss", json={"ids": ["job:guide", "job:backup"]}).status_code == 204
+    assert c.get("/api/alerts").json()["alerts"] == []  # clear all
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
 def test_a_media_folder_mimir_tv_cannot_write_is_an_alert(tmp_path):
     media = tmp_path / "media"

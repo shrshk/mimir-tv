@@ -467,6 +467,7 @@ const sources: Sources = {
   },
   // The TVs mimir-tv starts Jellyfin on (Settings' names), and starting one there.
   // What needs a person on the server (alerts.py): failing jobs, the media folder, shows that no longer play.
+  dismissAlerts: async ([base, ids]) => send(base, 'POST', '/api/alerts/dismiss', { ids }),
   loadAlerts: async ([base]) => (await get<{ alerts: { id: string; kind: string; title: string; detail: string; since: string }[] }>(base, '/api/alerts')).alerts,
   loadTvs: async ([base]) => (await get<{ tvs?: string[] }>(base, '/api/connectors')).tvs ?? [],
   playOnTv: async ([base, id, tv]) => send(base, 'POST', '/api/jf/tv', { id, tv }),

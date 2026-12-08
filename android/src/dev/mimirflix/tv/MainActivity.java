@@ -1,6 +1,7 @@
 package dev.mimirflix.tv;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.TextUtils;
@@ -9,9 +10,14 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 
 /**
  * mimir tv on the TV: a full-screen WebView on the mimir tv app's web build (app/, the same app as the phone's; it
@@ -35,14 +41,24 @@ public class MainActivity extends Activity {
             + " document.addEventListener('timeupdate', function (e) { var v = e.target;"
             + " if (v.__mimirStart && v.currentTime < 5) { var t = v.__mimirStart; v.__mimirStart = 0; v.currentTime = t; } }, true); }";
 
+    /**
+     * Tell the app it is on a TV: its saved tvShell value (Exact keeps a persisted state as JSON under
+     * "exact.state.<name>"), set once, then a reload so the app starts with it. A Fire TV's browser reports a pointer,
+     * so the app can't tell by itself. (A /tv route did this before and left an empty page over Home.)
+     */
+    private static final String TV_JS = "try { if (localStorage.getItem('exact.state.tvShell') !== 'true') {"
+            + " localStorage.setItem('exact.state.tvShell', 'true'); location.reload(); } } catch (e) {}";
+
     private WebView web;
     private String base;
+    private String remoteJs;
     private boolean failed;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         base = getString(R.string.mimir_tv_app_url).replaceAll("/+$", "");
+        remoteJs = raw(R.raw.remote);
         // Chrome's inspector over ADB (only a computer the TV trusts for debugging reaches it): to see why a video
         // does what it does on the TV.
         WebView.setWebContentsDebuggingEnabled(true);
@@ -64,7 +80,10 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageFinished(WebView view, String url) {
-                if (!failed) view.evaluateJavascript(RESUME_JS, null);
+                if (failed) return;
+                view.evaluateJavascript(TV_JS, null);
+                view.evaluateJavascript(RESUME_JS, null);
+                view.evaluateJavascript(remoteJs, null);
             }
 
             @Override
@@ -74,11 +93,44 @@ public class MainActivity extends Activity {
                 showError(String.valueOf(error.getDescription()));
             }
         });
+        // A video with no poster of its own gets the WebView's grey play button until it plays: a clear one instead
+        // (remote.js shows a spinner while it loads).
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public Bitmap getDefaultVideoPoster() {
+                return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+            }
+        });
         setContentView(web);
         hideBars();
         web.requestFocus();
         if (base.isEmpty()) showError("This build has no address: build it with MIMIR_TV_APP_URL.");
-        else web.loadUrl(base + "/tv");  // the app takes /tv as "this is a TV", then shows Home
+        else web.loadUrl(base + "/");
+    }
+
+    /** res/raw/remote.js: arrows that move focus everywhere, and the player's keys. */
+    private String raw(int id) {
+        try (InputStream in = getResources().openRawResource(id)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+            return out.toString("UTF-8");
+        } catch (IOException e) {
+            Log.w("MimirTV", "remote.js not read: " + e);
+            return "";
+        }
+    }
+
+    /** The remote's media keys, as the page names them (remote.js plays and skips with them); null for other keys. */
+    private static String media(int code) {
+        switch (code) {
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: return "MediaPlayPause";
+            case KeyEvent.KEYCODE_MEDIA_PLAY: return "MediaPlay";
+            case KeyEvent.KEYCODE_MEDIA_PAUSE: return "MediaPause";
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD: return "MediaFastForward";
+            case KeyEvent.KEYCODE_MEDIA_REWIND: return "MediaRewind";
+            default: return null;
+        }
     }
 
     private static boolean eq(String a, String b) {
@@ -104,7 +156,15 @@ public class MainActivity extends Activity {
         if (failed && !base.isEmpty() && e.getAction() == KeyEvent.ACTION_UP
                 && (e.getKeyCode() == KeyEvent.KEYCODE_DPAD_CENTER || e.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
             failed = false;
-            web.loadUrl(base + "/tv");
+            web.loadUrl(base + "/");
+            return true;
+        }
+        // The WebView doesn't hand media keys to the page: they go to the player here (held, they skip again).
+        String key = media(e.getKeyCode());
+        if (key != null && !failed) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN) {
+                web.evaluateJavascript("window.__mimirMedia && window.__mimirMedia('" + key + "')", null);
+            }
             return true;
         }
         return super.dispatchKeyEvent(e);

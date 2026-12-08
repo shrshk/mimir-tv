@@ -22,9 +22,6 @@ routes nav
     // episode is added through ("-": none yet); the player's segments name the video, "-" where empty.
     folder "/folder/:node/:show"
     sourcePlayer "/source/:p/:url/:name/:page/:show/:showTitle"
-    // The TV's web shell (app 1, android/) opens here: this device is a TV from then on (tvShell), whatever pointer
-    // its browser reports (a Fire TV says it has one). It goes straight on to Home.
-    tvShell "/tv"
   tab live "/live"
     livePlayer "/live/play/:id"
     categories "/live/categories"
@@ -365,7 +362,9 @@ component App
   // On a TV: its name (the phone's TV menu shows it; at home, the name in mimir-tv's Settings), the last play it
   // handled, and how many times it connected again; the friend's TV's sign-in code, renewed before it ends.
   state tvName = "" persist
-  state tvShell = false persist  // opened by the TV's web shell (the tvShell route)
+  // A TV whatever pointer its browser reports (a Fire TV says it has one): the TV's web shell (app 1, android/) sets
+  // this saved value (localStorage "exact.state.tvShell") the first time it opens the app.
+  state tvShell = false persist
   state tvHandled = 0
   state linkTry = 0
   state pairTry = 0
@@ -490,7 +489,8 @@ component App
   derive heroHref = hero.id == "" ? "" : hero.show != "" ? showHref("home", hero.show) : cardHref("home", hero)
   derive channels = list.filter(c => c.live)
   mutation reported as shape Reply parallel
-  mutation tvAcked as shape Reply parallel  // a phone's play reached this TV (tvlink.py waits for it)
+  mutation tvAcked as shape Reply parallel
+  mutation alertsCleared as shape Reply refreshes alerts  // seen alerts hidden until their problem comes back  // a phone's play reached this TV (tvlink.py waits for it)
   mutation marked as shape Reply refreshes page, series, home
   mutation forgotten as shape Reply refreshes page, home, liveRecent
   mutation onTv as shape Reply
@@ -669,6 +669,10 @@ component App
     nav = back(nav)
   action openAlerts
     nav = push(nav, path("alerts"))
+  action dismissAlert(id: string)
+    send alertsCleared = dismissAlerts(base, [id])
+  action clearAlerts
+    send alertsCleared = dismissAlerts(base, alerts.map(a => a.id))
   action openDoodle
     nav = push(nav, path("doodle"))
   action penDown(e: PointerEvent)
@@ -830,8 +834,6 @@ component App
   action signInTv
     if tvCode.trim().length == 6 and not pending(tvSigned)
       send tvSigned = signInTv(base, tvCode.trim())
-  task markTv when top(nav).name == "tvShell"
-    after(1, becomeTv)
   task tvPlay when tv and tvLink.seq > tvHandled key=tvLink.seq
     after(1, playFromTv)
   task tvRelink when tv and base != "" and not signingIn and (failed(tvLink) or tvLink.state == "ended") key=linkTry
@@ -840,9 +842,6 @@ component App
     every(3000, pollPair)
   task tvPairRenew when tv and signingIn key=pairTry
     after(280000, renewPair)
-  action becomeTv
-    tvShell = true
-    nav = back(nav)
   // On a TV: play what a phone sent, connect again after a drop, and the sign-in code's checks.
   action playFromTv
     tvHandled = tvLink.seq
@@ -884,11 +883,19 @@ component App
       // The TV's player fills the screen: no tab row over the video (the remote's Back closes it).
       if tv and not isPlayer(top(nav).name)
         // A tablist is the platform's bottom bar wherever it is written: the TV's is a row of buttons on top.
-        row gap=16 padding="16px 48px 0" testId="tabs"
+        // Alerts and Settings at its right, on every tab (a phone has them in Home's header).
+        row gap=16 padding="16px 48px 0" align-items="center" testId="tabs"
           for tb in (friend ? ["home", "search", "mylist"] : ["home", "live", "search", "mylist"]) key=tb
             button press=pick(tb) testId=`tab-${tb}` aria-pressed=(nav.tab == tb)
               buttonStyle=(nav.tab == tb ? "filled" : "bordered")
               text (tb == "home" ? "Home" : tb == "live" ? "Live TV" : tb == "search" ? "Search" : "My list")
+          row flex=1
+          if alerts.length > 0 and not friend
+            button press=openAlerts aria-label=`${alerts.length} alerts` testId="alerts" color="-exact-platform-color(ios systemRedColor, #ff3b30)"
+              image "symbol:notifications-fill"
+              text `${alerts.length}`
+          button press=openSettings aria-label="Settings" testId="settings"
+            image "symbol:settings"
       column flex=1 min-height=0 position="relative"
         for t in nav.tabs key=t.name
           // The TV's tab row is plain buttons, so the panels the tablist would hide are hidden here.
@@ -1124,7 +1131,10 @@ component App
               else
                 column navigationKey=`${e.id}` navigationScroll=`content-${e.id}` position="absolute" inset=0
                   display=(tv and e.id != top(nav).id ? "none" : "flex") flex-direction="column"
-                  header display="flex" flex-wrap="wrap" align-items="center" gap=8 padding="8px 16px"
+                  // No divider under it on a TV (the tab row is above it there), and none at all on the TV's Home:
+                  // its buttons are on the tab row.
+                  header display=(tv and e.name == "home" ? "none" : "flex") flex-wrap="wrap" align-items="center" gap=8 padding="8px 16px"
+                    border-bottom-width=(tv ? 0 : 1)
                     if tv and e.name != "home" and e.name != "live" and e.name != "search" and e.name != "mylist"
                       button id="tv-back" press=goBack testId="tv-back" buttonStyle="bordered"
                         image "symbol:back"
@@ -1132,14 +1142,14 @@ component App
                     text (isTitle(e.name) ? page.title : isShow(e.name) ? series.title : isPerson(e.name) ? person.name : e.name == "onApps" ? onApp.title : e.name == "folder" ? folder.title : e.name == "friend" ? friendName : e.name == "library" ? libPage.title : heading(e.name)) role="heading"
                       aria-level=(isTitle(e.name) or isShow(e.name) or isPerson(e.name) ? 2 : 1) flex=1
                       opacity=(tv and (e.name == "home" or isTitle(e.name) or isShow(e.name)) ? 0 : 1)
-                    if e.name == "home" and alerts.length > 0 and not friend
+                    if e.name == "home" and alerts.length > 0 and not friend and not tv
                       button press=openAlerts aria-label=`${alerts.length} alerts` testId="alerts" color="-exact-platform-color(ios systemRedColor, #ff3b30)"
                         image "symbol:notifications-fill"
                         text `${alerts.length}`
                     if e.name == "home" and not tv and not friend
                       button press=openDoodle aria-label="Draw on the TV" testId="doodle"
                         image "symbol:pencil"
-                    if e.name == "home"
+                    if e.name == "home" and not tv
                       button press=openSettings aria-label="Settings" testId="settings"
                         image "symbol:settings"
                     if e.name == "search"
@@ -1354,7 +1364,8 @@ component App
                       scroll id=`content-${e.id}` flex=1 min-height=0 testId="show"
                         column gap=28 padding="16px 48px 48px"
                           row gap=40 align-items="flex-start"
-                            image series.thumb alt="" width=260 height=390 object-fit="cover" border-radius=14 flex-shrink=0
+                            // Small enough that the seasons and the episodes start on the first screen.
+                            image series.thumb alt="" width=180 height=270 object-fit="cover" border-radius=14 flex-shrink=0
                               background-color="-exact-secondary-background"
                             column flex=1 min-width=0 gap=14
                               text series.title font="-exact-large-title" testId="tv-show-name"
@@ -1375,26 +1386,43 @@ component App
                                   else
                                     image "symbol:heart" testId="show-list-off"
                                   text (seriesListed ? "In My list" : "My list")
+                          // One row each, scrolling sideways (as Wholphin's): Down goes seasons → episodes and Up back,
+                          // where wrapped rows sent the remote from one line of seasons to another.
                           if series.seasons.length > 1
-                            row gap=12 flex-wrap="wrap"
-                              for se in series.seasons key=`${se.n}`
-                                button press=pickSeason(series.id, se.n) testId=`season-${se.n}`
-                                  buttonStyle=(se.n == shownSeason ? "filled" : "bordered")
-                                  text se.name
-                          row gap=24 flex-wrap="wrap" align-items="flex-start"
-                            for ep in series.episodes key=ep.id
-                              if ep.season == shownSeason
-                                button press=play(t.name, ep.id) testId=`ep-${ep.id}` aria-label=`${ep.n}. ${ep.title}`
-                                  width=360 text-align="start" padding=0
-                                  column gap=6 width="100%"
-                                    image ep.still alt="" width="100%" aspect-ratio="16/9" object-fit="cover" border-radius=10
-                                      background-color="-exact-secondary-background"
-                                    if ep.progress > 0 and not ep.played
-                                      row height=4 border-radius=2 background-color="-exact-tertiary-fill"
-                                        row width=`${ep.progress}%` height=4 border-radius=2 background-color="AccentColor"
-                                    text `${ep.n}. ${ep.title}` font="-exact-headline" line-clamp=1
-                                    text ([ep.minutes > 0 ? `${ep.minutes} min` : "", ep.played ? "Watched" : ""].filter(x => x != "").join(" · "))
-                                      font="-exact-subheadline" color="-exact-secondary-label" testId=`ep-state-${ep.id}`
+                            scroll overflow-x="scroll" overflow-y="hidden" scrollbar-width="none" min-width=0
+                              margin="0 -48px" testId="tv-seasons"
+                              row gap=12 padding="4px 48px"
+                                for se in series.seasons key=`${se.n}`
+                                  button press=pickSeason(series.id, se.n) testId=`season-${se.n}` flex-shrink=0
+                                    buttonStyle=(se.n == shownSeason ? "filled" : "bordered")
+                                    text se.name
+                          scroll overflow-x="scroll" overflow-y="hidden" scrollbar-width="none" min-width=0
+                            margin="0 -48px" testId="tv-episodes"
+                            row gap=24 align-items="flex-start" padding="4px 48px 8px"
+                              for ep in series.episodes key=ep.id
+                                if ep.season == shownSeason
+                                  button press=play(t.name, ep.id) testId=`ep-${ep.id}` aria-label=`${ep.n}. ${ep.title}`
+                                    width=320 flex-shrink=0 text-align="start" padding=0
+                                    column gap=6 width="100%"
+                                      if ep.still != ""
+                                        image ep.still alt="" width="100%" aspect-ratio="16/9" object-fit="cover" border-radius=10
+                                          background-color="-exact-secondary-background"
+                                      else
+                                        // No picture of its own (a stream source's episodes): the show's poster, dimmed,
+                                        // with the episode's number, not a broken image.
+                                        // exact-accept lower-colour-one-scheme
+                                        box position="relative" width="100%" aspect-ratio="16/9" border-radius=10 overflow="hidden"
+                                          background-color="#000000" testId=`ep-art-${ep.id}`
+                                          image series.thumb alt="" width="100%" height="100%" object-fit="cover" opacity=0.45
+                                          // exact-accept lower-colour-one-scheme
+                                          text `E${ep.n}` position="absolute" left=14 bottom=8 font="-exact-large-title"
+                                            color="#ffffff"
+                                      if ep.progress > 0 and not ep.played
+                                        row height=4 border-radius=2 background-color="-exact-tertiary-fill"
+                                          row width=`${ep.progress}%` height=4 border-radius=2 background-color="AccentColor"
+                                      text `${ep.n}. ${ep.title}` font="-exact-headline" line-clamp=1
+                                      text ([ep.minutes > 0 ? `${ep.minutes} min` : "", ep.played ? "Watched" : ""].filter(x => x != "").join(" · "))
+                                        font="-exact-subheadline" color="-exact-secondary-label" testId=`ep-state-${ep.id}`
                     else
                       scroll id=`content-${e.id}` flex=1 min-height=0 testId="show"
                         column gap=12 padding-top=16 padding-bottom=24
@@ -1604,6 +1632,9 @@ component App
                     else
                       scroll id=`content-${e.id}` flex=1 min-height=0 testId="alert-list"
                         column gap=12 padding=16
+                          row justify-content="flex-end"
+                            button press=clearAlerts testId="clear-alerts" buttonStyle="bordered"
+                              text "Clear All"
                           for a in alerts key=a.id
                             row gap=12 align-items="flex-start" padding=12 border-radius=10
                               background-color="-exact-secondary-background" testId=`alert-${a.id}`
@@ -1615,6 +1646,8 @@ component App
                                 if a.since != ""
                                   text `${a.kind == "show" ? "Failing since" : "Last worked"} ${a.since.slice(0, 10)}` font="-exact-caption1"
                                     color="-exact-secondary-label"
+                              button press=dismissAlert(a.id) aria-label="Dismiss" testId=`dismiss-${a.id}`
+                                image "symbol:close"
                   else if e.name == "onApps"
                     if failed(onApp)
                       EmptyState(symbol="symbol:alert", title="Can't Open", message="Go back to Home and try again.")

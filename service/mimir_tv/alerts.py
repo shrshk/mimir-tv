@@ -5,7 +5,10 @@ goes away by itself once the cause is fixed:
 - the media folder mimir-tv cannot read and write (macOS privacy settings, a drive gone);
 - a followed show whose sampled episodes all fail to play (the source moved or dropped them): the daily show check.
 
-Signed links never appear in an alert (the same rule as the log)."""
+Signed links never appear in an alert (the same rule as the log).
+
+The owner can dismiss alerts they have seen (POST /api/alerts/dismiss). A dismissed alert stays hidden while the same
+problem lasts (same id, same start); once the problem is gone its dismissal is forgotten, so the next breakage shows."""
 
 import re
 import sqlite3
@@ -15,6 +18,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import APIRouter
+from pydantic import BaseModel, Field
 
 from mimir_tv.strm import followed
 
@@ -121,6 +125,35 @@ class ShowHealth:
         ]
 
 
+class Dismissed:
+    """Alerts the owner has seen and cleared, by id and the start of the problem, in mimir-tv's database."""
+
+    def __init__(self, db: Path):
+        self.db = db
+        with sqlite3.connect(db) as c:
+            c.execute("CREATE TABLE IF NOT EXISTS dismissed_alerts (id TEXT PRIMARY KEY, since TEXT)")
+
+    def dismiss(self, alerts: list[dict], ids: set[str]) -> None:
+        with sqlite3.connect(self.db) as c:
+            c.executemany(
+                "INSERT OR REPLACE INTO dismissed_alerts VALUES (?, ?)",
+                [(a["id"], a["since"]) for a in alerts if a["id"] in ids],
+            )
+
+    def shown(self, alerts: list[dict]) -> list[dict]:
+        """The alerts not dismissed; forgets dismissals whose problem is gone or has started again."""
+        with sqlite3.connect(self.db) as c:
+            seen = dict(c.execute("SELECT id, since FROM dismissed_alerts").fetchall())
+            now = {a["id"]: a["since"] for a in alerts}
+            stale = [i for i, since in seen.items() if now.get(i) != since]
+            c.executemany("DELETE FROM dismissed_alerts WHERE id = ?", [(i,) for i in stale])
+        return [a for a in alerts if a["id"] not in seen or a["id"] in stale]
+
+
+class Dismiss(BaseModel):
+    ids: list[str] = Field(max_length=200)
+
+
 def sample(files: list[Path], n: int = SAMPLE) -> list[Path]:
     if len(files) <= n:
         return files
@@ -164,11 +197,19 @@ def check_shows(
 
 def router(report: Callable[[], list[dict]], media_root: Path, health: ShowHealth) -> APIRouter:
     api = APIRouter()
+    dismissed = Dismissed(health.db)
+
+    def current() -> list[dict]:
+        media = media_alert(media_root)
+        return ([media] if media else []) + job_alerts(report()) + health.alerts()
 
     @api.get("/api/alerts")
     def alerts():
-        found = job_alerts(report())
-        media = media_alert(media_root)
-        return {"alerts": ([media] if media else []) + found + health.alerts()}
+        return {"alerts": dismissed.shown(current())}
+
+    @api.post("/api/alerts/dismiss", status_code=204)
+    def dismiss(body: Dismiss):
+        """Hides alerts the owner has seen, until their problem is fixed and comes back."""
+        dismissed.dismiss(current(), set(body.ids))
 
     return api

@@ -108,6 +108,7 @@ def on_apps(title: str, year: int, why: str = "") -> dict:
 
 
 FORGOTTEN: set[str] = set()  # off Continue watching
+DISMISSED: set[str] = set()  # alerts cleared on the Alerts page
 SUGGEST = ["Charade (1963)", "Charlie Chaplin shorts", "Metropolis (1927)"]  # TMDB's titles, as /api/streaming/suggest
 
 # What the mock's POSTs to the source were (a test reads it back through /mock/added).
@@ -458,12 +459,12 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/streaming/rows":
             return self.json([{"app": "demo", "name": "Demo app", "items": [on_apps("The Navigator", 1924)]}])
         if p == "/api/alerts":  # alerts.py's shape: a failing job and a show that no longer plays
-            return self.json({"alerts": [
+            return self.json({"alerts": [a for a in [
                 {"id": "job:new-episodes", "kind": "job", "title": "New episodes has failed 3 times in a row",
                  "detail": "macOS is blocking mimir-tv from the media folder in Documents.", "since": "2026-12-02T10:00:00+00:00"},
                 {"id": f"show:demo:{SRC_SHOW}", "kind": "show", "title": f"{SRC_SHOW} doesn't play",
                  "detail": "None of the 3 episodes checked played.", "since": "2026-12-03T04:00:00+00:00"},
-            ]})  # fmt: skip
+            ] if a["id"] not in DISMISSED]})  # fmt: skip
         if p == "/api/connectors":
             return self.json({"providers": [{"id": SRC, "name": "Demo source"}], "tvs": ["Living room", "Bedroom"]})
         if p == f"/api/p/{SRC}/home":
@@ -540,6 +541,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         if self.door("POST"):
             return
+        if self.path == "/api/alerts/dismiss":
+            DISMISSED.update(json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")["ids"])
+            return self.send(204, b"", "application/json")
         if self.path == "/api/tv/ack":  # the TV app got a play: only a well-formed one counts
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
             return self.json({}) if body.get("id") else self.send(422, b"{}", "application/json")

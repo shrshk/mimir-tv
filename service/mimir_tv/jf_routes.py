@@ -572,6 +572,18 @@ def router(
             nxt = jf.next_of(id)
         except JellyfinError:
             nxt = None
+        raw = guard(jf.episodes, id)
+        if not nxt and raw:
+            # Next Up lists only shows already started: a new one (or one watched through) starts at its first
+            # unwatched episode outside the specials, else its first.
+            nxt = next(
+                (
+                    e
+                    for e in raw
+                    if (e.get("ParentIndexNumber") or 0) > 0 and not (e.get("UserData") or {}).get("Played")
+                ),
+                raw[0],
+            )
         episodes = [
             card(e)
             | {
@@ -579,7 +591,7 @@ def router(
                 "n": e.get("IndexNumber") or 0,
                 "added": e.get("DateCreated") or "",
             }
-            for e in guard(jf.episodes, id)
+            for e in raw
         ]
         seasons = [
             {"id": x["Id"], "name": x.get("Name", ""), "n": x.get("IndexNumber") or 0} for x in guard(jf.seasons, id)

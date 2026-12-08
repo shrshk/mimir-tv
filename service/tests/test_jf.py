@@ -1040,6 +1040,18 @@ def test_a_shows_page_has_its_details_seasons_next_episode_and_episodes_with_the
     assert c.get("/api/jf/show/../Users").status_code == 404
 
 
+def test_a_show_not_started_still_has_a_next_episode_its_first_unwatched(tmp_path, monkeypatch):
+    # Jellyfin's Next Up lists only shows already started: the page's main button would be missing.
+    monkeypatch.setitem(ITEMS, SHOW, item(SHOW, "A Show", "Series"))
+    monkeypatch.setattr("tests.test_jf.NEXT_UP", [])
+    _, c, _ = setup(tmp_path)
+    USER_DATA.pop(EP1, None)
+    USER_DATA.pop(EP2, None)
+    assert c.get(f"/api/jf/show/{SHOW}").json()["next"]["id"] == EP1
+    USER_DATA[EP1] = {"Played": True}
+    assert c.get(f"/api/jf/show/{SHOW}").json()["next"]["id"] == EP2
+
+
 def test_live_tv_lists_whats_on_now_by_kind_each_card_playing_its_channel(tmp_path, monkeypatch):
     def at(minutes):
         return time.strftime("%Y-%m-%dT%H:%M:%S.0000000Z", time.gmtime(time.time() + minutes * 60))
