@@ -356,6 +356,17 @@ class Jellyfin:
         except httpx.HTTPError as e:
             raise JellyfinError(f"Jellyfin not reachable: {e}") from e
 
+    def subtitle_events(self, item_id: str, source_id: str, index: int) -> list[dict]:
+        """A subtitle track's lines with their times (Jellyfin's Stream.js): read as the signed-in friend, if any."""
+        path = f"/Videos/{item_id}/{source_id}/Subtitles/{index}/0/Stream.js"
+        try:
+            r = self.http.get(path, headers=self._as(), timeout=20)
+        except httpx.HTTPError as e:
+            raise JellyfinError(f"Jellyfin not reachable: {e}") from e
+        if r.status_code >= 400:
+            raise JellyfinError(f"Jellyfin said {r.status_code}: {r.text[:200]}")
+        return r.json().get("TrackEvents") or []
+
     # Jellyfin plays everything: on the TV through its TV app (which keeps track of what was watched).
     def authenticate(self, name: str, password: str) -> tuple[dict, str, str] | None:
         """Signs a Jellyfin user in (a friend's own name and password): (the user, their token, the device id the

@@ -7,7 +7,8 @@
 //    under the tab row).
 // 2. The player. A web video's controls can't be reached with a remote, so while a video is on screen: OK plays and
 //    pauses, Left goes back 15 seconds and Right forward 30 (the app's skip lengths), Up and Down show where it is.
-//    The remote's media keys come from MainActivity (window.__mimirMedia).
+//    Up also shows and focuses CC (the app's cc-tv button, when the title has subtitles): OK picks the next choice,
+//    Down goes back to the video. The remote's media keys come from MainActivity (window.__mimirMedia).
 // 3. Loading. While a video loads, seeks or waits for more, a spinner fades in over it (after a moment, so a quick
 //    load shows nothing). The WebView's grey play button is gone in MainActivity (an empty default poster).
 (function () {
@@ -66,7 +67,9 @@
   // The video's own controls are off on the TV (the remote can't reach them, and with this bar they drew a second
   // progress line): this bar is the player's only one.
   var style = document.createElement('style');
-  style.textContent = 'video::-webkit-media-controls { display: none !important; }';
+  style.textContent = 'video::-webkit-media-controls { display: none !important; }'
+    + ' [data-testid="cc-tv"] { opacity: 0; transition: opacity .3s; }'
+    + ' body.mimir-bar [data-testid="cc-tv"], [data-testid="cc-tv"]:focus-within { opacity: 1; }';
   document.head.appendChild(style);
 
   var bar, hide;
@@ -82,12 +85,19 @@
     bar.firstChild.textContent = (v.paused ? '❚❚  ' : '▶  ') + clock(v.currentTime) + ' / ' + clock(v.duration);
     bar.lastChild.firstChild.style.width = (v.duration ? 100 * v.currentTime / v.duration : 0) + '%';
     bar.style.opacity = '1';
+    document.body.classList.add('mimir-bar');
     clearTimeout(hide);
-    // Stays while paused; goes 3 seconds after it plays again, or once the player closes.
+    // Stays while paused or while CC has focus; goes 3 seconds after it plays again, or once the player closes.
     hide = setTimeout(function fade() {
-      if (video() === v && v.paused) hide = setTimeout(fade, 1000);
-      else bar.style.opacity = '0';
+      if (video() === v && (v.paused || cc() === document.activeElement)) hide = setTimeout(fade, 1000);
+      else { bar.style.opacity = '0'; document.body.classList.remove('mimir-bar'); }
     }, 3000);
+  }
+
+  // The TV's CC button (app.contract's cc-tv), while the title has subtitles.
+  function cc() {
+    var b = document.querySelector('[data-testid="cc-tv"] button');
+    return b && !b.disabled ? b : null;
   }
 
   function seek(v, by) {
@@ -145,8 +155,22 @@
 
   // The player first (before the page or the WebView moves focus): a button in focus (Close) keeps OK.
   window.addEventListener('keydown', function (e) {
-    var v = video(), a = document.activeElement;
-    if (!v || (a && a !== v && (a.tagName === 'BUTTON' || a.tagName === 'A'))) return;
+    var v = video(), a = document.activeElement, b = cc();
+    if (!v) return;
+    if (b && a === b) {  // on CC: OK picks the next choice (the button's own), Up and Down go back to the video
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { b.blur(); show(v); }
+      else if (e.key === 'Enter' || e.key === ' ') { b.click(); setTimeout(function () { show(v); }, 50); }
+      else if (!play(v, e.key)) return;
+      e.preventDefault(); e.stopPropagation();
+      return;
+    }
+    if (a && a !== v && (a.tagName === 'BUTTON' || a.tagName === 'A')) return;
+    if (e.key === 'ArrowUp' && b) {
+      b.focus({ preventScroll: true });
+      show(v);
+      e.preventDefault(); e.stopPropagation();
+      return;
+    }
     if (play(v, e.key)) { e.preventDefault(); e.stopPropagation(); }
   }, true);
 

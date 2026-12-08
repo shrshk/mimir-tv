@@ -32,7 +32,16 @@ OFFSITE = "offsite"
 # Jellyfin's folders worth keeping (its data folder holds the databases; config and root its settings and libraries)
 JELLYFIN_PARTS = ["data", "config", "root", "plugins/configurations"]
 JELLYFIN_SKIP = {"metadata", "cache", "log", "transcodes", "subtitles", "attachments", "keyframes"}
-SECRET_FILES = {"jellyfin-api-key", "adbkey", "adbkey.pub", "mcp-token", "tmdb-token", "kodi-password", "vault-key"}
+SECRET_FILES = {
+    "jellyfin-api-key",
+    "adbkey",
+    "adbkey.pub",
+    "mcp-token",
+    "tmdb-token",
+    "kodi-password",
+    "vault-key",
+    "opensubtitles-key",
+}
 
 
 class BackupError(Exception):

@@ -92,6 +92,8 @@ PLAYLISTS: dict[str, dict] = {}  # the user's playlists: id -> {"Name", "items":
 LIVE_ROOT = "/media/tv1-live"  # a provider's live channels (.strm files)
 WATCHED_CHANNELS: list[str] = []  # channels in Jellyfin's resume list, the last watched first (before the films)
 PHONE_APP = {"Id": "phone", "Client": "Jellyfin iOS", "SupportsRemoteControl": True, "PlayableMediaTypes": ["Video"]}
+SUBTITLE_EVENTS: dict[tuple[str, str], list[dict]] = {}  # (item, track index) → Jellyfin's Stream.js TrackEvents
+SUBTITLE_FETCHES: list[tuple[str, str]] = []
 
 
 def fake(request: httpx.Request) -> httpx.Response:
@@ -130,6 +132,11 @@ def fake(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200, json={"Items": [ITEMS[i] | {"PlaylistItemId": f"entry{n}"} for n, i in enumerate(pl["items"])]}
         )
+    m = re.fullmatch(r"/Videos/(\w+)/(\w+)/Subtitles/(\d+)/0/Stream\.js", p)
+    if m:  # a subtitle track as timed lines (Jellyfin reads it out of the file, or the file beside it)
+        SUBTITLE_FETCHES.append((m[1], m[3]))
+        assert m[2] == m[1]  # the item's own media source
+        return httpx.Response(200, json={"TrackEvents": SUBTITLE_EVENTS[(m[1], m[3])]})
     if p == "/UserViews":  # the account's own libraries
         return httpx.Response(
             200,
@@ -1038,6 +1045,62 @@ def test_a_shows_page_has_its_details_seasons_next_episode_and_episodes_with_the
         (1, 2, "Second", False, 25),
     ]
     assert c.get("/api/jf/show/../Users").status_code == 404
+
+
+SUBBED, STREAMED = "6" * 32, "7" * 32
+
+
+def sub(index, lang, text=True, **kw):
+    return {"Type": "Subtitle", "Index": index, "Language": lang, "IsTextSubtitleStream": text, **kw}
+
+
+def subbed(monkeypatch):
+    """A film on this Mac with Spanish, English, an English picture track (DVD) and English for the hard of hearing;
+    and a stream source's film whose English is inside the remote video and also in a file beside it."""
+    film = item(SUBBED, "A Film", "Movie")
+    film["MediaSources"][0] |= {"Protocol": "File"}
+    film["MediaSources"][0]["MediaStreams"] += [
+        sub(2, "spa"),
+        sub(3, "eng"),
+        sub(4, "eng", text=False),
+        sub(5, "eng", IsHearingImpaired=True),
+    ]
+    streamed = item(STREAMED, "Stream Film", "Movie")
+    streamed["MediaSources"][0] |= {"Protocol": "Http"}
+    streamed["MediaSources"][0]["MediaStreams"] += [sub(2, "eng"), sub(3, "eng", IsExternal=True)]
+    monkeypatch.setitem(ITEMS, SUBBED, film)
+    monkeypatch.setitem(ITEMS, STREAMED, streamed)
+    SUBTITLE_FETCHES.clear()
+
+
+def test_cc_offers_the_text_subtitles_jellyfin_reads_at_once_english_first(tmp_path, monkeypatch):
+    subbed(monkeypatch)
+    _, c, _ = setup(tmp_path)
+    assert c.get(f"/api/jf/subtitles/{SUBBED}").json()["tracks"] == [
+        {"index": 3, "label": "English"},
+        {"index": 5, "label": "English (SDH)"},
+        {"index": 2, "label": "Spanish"},
+    ]  # not the DVD's picture track: it can't be drawn as text
+    # A stream's own subtitles would need the whole film fetched first (minutes): only the file beside it.
+    assert c.get(f"/api/jf/subtitles/{STREAMED}").json()["tracks"] == [{"index": 3, "label": "English"}]
+    assert c.get(f"/api/jf/subtitles/{MOVIE}").json()["tracks"] == []
+
+
+def test_a_cc_track_is_its_lines_with_their_times_as_plain_text(tmp_path, monkeypatch):
+    subbed(monkeypatch)
+    SUBTITLE_EVENTS[(SUBBED, "3")] = [
+        {"StartPositionTicks": 10_000_000, "EndPositionTicks": 25_000_000, "Text": "<i>Hello</i>\nthere"},
+        {"StartPositionTicks": 30_000_000, "EndPositionTicks": 32_000_000, "Text": "{\\an8}Up top\\NTwo lines"},
+        {"StartPositionTicks": 40_000_000, "EndPositionTicks": 41_000_000, "Text": "<font color=red> </font>"},
+    ]
+    _, c, _ = setup(tmp_path)
+    assert c.get(f"/api/jf/subtitles/{SUBBED}/3").json()["cues"] == [
+        {"start": 1.0, "end": 2.5, "text": "Hello\nthere"},
+        {"start": 3.0, "end": 3.2, "text": "Up top\nTwo lines"},
+    ]
+    assert c.get(f"/api/jf/subtitles/{SUBBED}/4").status_code == 404  # the picture track
+    assert c.get(f"/api/jf/subtitles/{STREAMED}/2").status_code == 404  # inside the stream: never fetched
+    assert SUBTITLE_FETCHES == [(SUBBED, "3")]
 
 
 def test_a_show_not_started_still_has_a_next_episode_its_first_unwatched(tmp_path, monkeypatch):

@@ -62,6 +62,69 @@ test "play opens the player on the title's stream, and close comes back"
   expect tree missing "video"
   expect tree has "play"
 
+test "the player's CC button turns subtitles on and off, and draws the line for where the video is"
+  tap "resume-m5"
+  clock data
+  tap "play"
+  clock data
+  expect text "cc" == "CC"
+  expect tree missing "cc-line"
+  tap "cc"
+  clock data
+  expect text "cc-line" == "Hello there"
+  tap "cc"
+  clock settle
+  expect tree missing "cc-line"
+
+test "a title with no subtitles finds them with Find CC, says how it goes, then shows them"
+  at "/title/m1"
+  clock data
+  tap "play"
+  clock data
+  expect tree missing "cc"
+  expect text "cc-find" == "Find CC"
+  tap "cc-find"
+  clock data
+  expect text "cc-find-line" == "Looking for English subtitles…"
+  expect text "cc-find" == "Finding CC…"
+  clock +3000
+  clock data
+  expect text "cc" == "CC"
+  expect text "cc-line" == "Hello there"
+  expect text "cc-find-line" == "English subtitles added."
+
+test "on an iPhone, the player's own subtitles show a title's subtitles: no second CC button or line over them" on ios
+  tap "resume-m5"
+  clock data
+  tap "play"
+  clock data
+  expect tree missing "cc"
+  expect tree missing "cc-line"
+
+test "on an iPhone, what Find CC adds is drawn for this play, as the player's own can't show it until it plays again" on ios
+  at "/title/m1"
+  clock data
+  tap "play"
+  clock data
+  tap "cc-find"
+  clock data
+  clock +3000
+  clock data
+  expect text "cc-line" == "Hello there"
+
+test "when the day's subtitle downloads are used up, Find CC says so calmly, with when they come back"
+  at "/title/m3"
+  clock data
+  tap "play"
+  clock data
+  expect tree missing "cc-limit"
+  tap "cc-find"
+  clock data
+  expect tree has "cc-limit"
+  expect text "cc-find-line" == "Today's subtitle downloads are used up. Find CC works again at 6:00 PM."
+  expect text "cc-find" == "Find CC"
+  expect tree missing "cc"
+
 test "an address that doesn't answer names itself and points to Settings"
   tap "settings"
   clock settle

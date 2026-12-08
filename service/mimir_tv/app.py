@@ -51,6 +51,7 @@ from mimir_tv import jobs as app_jobs
 from mimir_tv import settings
 from mimir_tv.streaming import Streaming, StreamingError, pick
 from mimir_tv.streaming import router as streaming_router
+from mimir_tv.subtitles import FFMPEG, Finder, OpenSubtitles, Tools, Yify, sound_of
 from mimir_tv.taste import Taste
 from mimir_tv.taste import router as taste_router
 from mimir_tv.tv import Tvs, TvError
@@ -435,6 +436,8 @@ def main() -> None:
     # Friends' sign-ins (profiles.py) and the owner's admin for their accounts and invites (friends.py).
     sessions = profiles.Sessions(data / "mimir-tv.db")
     private = lambda: set(settings.load(config)["private_libraries"])  # noqa: E731
+    # CC's Find for episodes (and films YIFY lacks): an opensubtitles.com API key, from your password manager.
+    subs_key = config / "opensubtitles-key"
     # My list: the Jellyfin favourites, newest first (when each went on it is kept here).
     routers = [
         jf_router(
@@ -455,6 +458,13 @@ def main() -> None:
             tv_apps=tv_apps,
             open_mimir=lambda host: tvs.get(host).open_mimir_tv(),
             friend_base=lambda: settings.load(config)["friends_address"],
+            finder=Finder(
+                jf,
+                Yify(),
+                Tools(FFMPEG),
+                lambda item: sound_of(item, lambda link: provider_link(link, port)),
+                opensubtitles=OpenSubtitles(subs_key.read_text().strip()) if subs_key.exists() else None,
+            ),
         )
     ]
     # Where titles stream, filtered to the house's apps: TMDB, with its API Read Access Token (from your password manager) in

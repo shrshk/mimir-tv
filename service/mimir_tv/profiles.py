@@ -62,6 +62,7 @@ FRIEND_ROUTES = [
         ("GET", r"/api/jf/title"),
         ("GET", r"/api/jf/people"),
         ("GET", rf"/api/jf/(show|next|person|play)/{ID}"),
+        ("GET", rf"/api/jf/subtitles/{ID}(/[0-9]{{1,3}})?"),
         ("GET", rf"/api/jf/resume/{ID}"),
         ("DELETE", rf"/api/jf/resume/{ID}"),
         ("POST", r"/api/jf/(watched|playing|tv|cast)"),

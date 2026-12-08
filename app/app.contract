@@ -196,6 +196,24 @@ shape Stream
   sub: string
   art: string
 
+// CC (jf_routes.subtitle_tracks): one of a title's subtitle choices, and a line of it with its time (seconds).
+shape SubTrack
+  index: number
+  label: string
+
+shape Cue
+  start: number
+  end: number
+  text: string
+
+// CC's "Find" (subtitles.py): where a search for a title's English subtitles is: idle, searching, syncing, done
+// (label: the new choice's name) or none (message: why).
+shape SubFind
+  id: string
+  state: string
+  message: string
+  label: string
+
 // Whether the TV can draw yet (mimir-tv's /api/tv/overlay): "yes", "no" (its overlay app isn't on the TV), or
 // "unknown" (the TV didn't answer: the pad shows as usual).
 shape OverlayState
@@ -351,6 +369,7 @@ component App
   // On a TV: its name (the phone's TV menu shows it; at home, the name in mimir-tv's Settings), the last play it
   // handled, and how many times it connected again; the friend's TV's sign-in code, renewed before it ends.
   state tvName = "" persist
+  state ccLabel = "" persist
   // A TV whatever pointer its browser reports (a Fire TV says it has one): the TV's web shell (app 1, android/) sets
   // this saved value (localStorage "exact.state.tvShell") the first time it opens the app.
   state tvShell = false persist
@@ -458,6 +477,24 @@ component App
   // A source's video: added to Jellyfin as it starts, then played by the id Jellyfin gives it.
   resource sourced = loadSourceStream(base, top(nav).params.p, top(nav).params.url, top(nav).params.name, top(nav).params.page, top(nav).params.show, top(nav).params.showTitle) when top(nav).name == "sourcePlayer" as shape Stream else empty()
   derive playing = top(nav).name == "sourcePlayer" ? sourced : stream
+  // CC is picked by name and kept: on for the next episode and the next film, as long as they have it.
+  resource ccTracks = loadSubtitles(base, playing.id) when base != "" and playing.id != "" and isPlayer(top(nav).name) as shape SubTrack[] else empty()
+  // The iPhone's player shows a title's subtitles itself, with its own subtitles button: mimir-tv's CC and line there
+  // drew a second set over the small player (user, 2026-12-08). Only what Find CC added during this play (the
+  // stream started without them) is drawn here, until the title plays again.
+  state ccFound = ""
+  derive nativeCc = device.platform == "ios" and ccFound != playing.id
+  derive ccOn = not nativeCc and ccTracks.filter(k => k.label == ccLabel).length > 0
+  resource cues = loadCues(base, playing.id, ccTracks.filter(k => k.label == ccLabel).map(k => k.index).join("")) when ccOn as shape Cue[] else empty()
+  derive cueText = ccOn ? cues.filter(q => position >= q.start and position < q.end).map(q => q.text).join("\n") : ""
+  // No subtitles: the owner can have mimir-tv find them (it takes minutes); CC turns them on once they are there.
+  mutation subFind as shape SubFind refreshes ccTracks then afterFind
+  derive findState = match subFind { case some(r) => r.id == playing.id ? r.state : "", case none => "" }
+  derive findLine = match subFind { case some(r) => r.id == playing.id ? r.message : "", case none => "" }
+  derive finding = findState == "searching" or findState == "syncing"
+  // The TV's player in the web shell: no header, and remote.js draws the time bar.
+  derive tvBar = tv and device.platform != "tvos"
+  derive canFind = ccTracks.length == 0 and not friend and playing.id != "" and not failed(ccTracks)
   resource upNext = loadNext(base, playing.id) when isPlayer(top(nav).name) and playing.id != "" as shape NextUp else empty()
   derive nextIn = max(0, 10 - floor((now - endedAt) / 1000))
   task nextTimer when finished
@@ -598,6 +635,25 @@ component App
     sentAt = 0
     seekTo = 0
     nav = push(back(nav), playerHref(nav.tab, upNext.id))
+  // CC: Off, then each of the title's choices in turn, then Off again (one button, so the TV's remote needs only OK).
+  action findCc
+    if not finding and not pending(subFind)
+      send subFind = findSubtitles(base, playing.id)
+  action pollFind
+    if not pending(subFind)
+      send subFind = checkSubtitles(base, playing.id)
+  action afterFind
+    match subFind
+      case some(r)
+        if r.state == "done" and r.id == playing.id
+          ccLabel = r.label
+          ccFound = r.id
+      case none
+        ccLabel = ccLabel
+  task ccFindPoll when finding and isPlayer(top(nav).name)
+    every(3000, pollFind)
+  action nextCc
+    ccLabel = ccTracks.map(k => k.label).concat([""]).slice(ccTracks.map(k => k.label).indexOf(ccLabel) + 1, ccTracks.map(k => k.label).indexOf(ccLabel) + 2).join("")
   // The lock screen's and Control Center's controls (and AirPods', CarPlay's): skip back 15 s, forward 30 s, next episode.
   action skipBy(sign: number, d: MediaSessionActionDetails)
     fastSeek("player-video", max(0, position + sign * d.seekOffset))
@@ -908,6 +964,26 @@ component App
                       seekto=seekAt nexttrack=skipToNext
                       playsinline=true currentTime=seekTo durationchange=loaded timeupdate=timed pause=paused
                       ended=ended width="100%" flex=1 min-height=0
+                  // The CC line, over the video (Exact's video takes no caption track): above the TV's time bar.
+                  if cueText != ""
+                    row position="absolute" left=0 right=0 bottom=(tv ? 110 : 128) justify-content="center"
+                      pointer-events="none" padding="0 24px"
+                      // exact-accept lower-colour-one-scheme
+                      text cueText testId="cc-line" color="#ffffff" background-color="rgba(0, 0, 0, 0.65)"
+                        white-space="pre-wrap" text-align="center" padding="4px 12px" border-radius=6
+                        font=(tv ? "-exact-title2" : "-exact-body")
+                  // CC sits at the timeline's right end: the phone's just above the player's own controls; the TV's
+                  // (the web shell, whose time bar remote.js draws) beside its time, shown with the bar and on Up.
+                  if (ccTracks.length > 0 and not nativeCc) or canFind
+                    row position="absolute" left=(tvBar ? 48 : 16) right=(tvBar ? 48 : 16) bottom=(tvBar ? 54 : device.platform == "ios" ? 76 : 56)
+                      align-items="center" justify-content="flex-end" gap=10 testId=(tvBar ? "cc-tv" : "cc-bar")
+                      pointer-events="none"
+                      if findLine != ""
+                        FindNote(line=findLine, limit=(findState == "limit"))
+                      if ccTracks.length > 0
+                        CcButton(on=ccOn, label=ccLabel, press=nextCc)
+                      else if canFind
+                        FindCcButton(busy=finding, press=findCc)
                   if finished
                     // exact-accept lower-colour-one-scheme
                     column testId="up-next" gap=8 padding=16 color="#ffffff"
@@ -2071,3 +2147,51 @@ component Shelf
           row gap=12 padding-left=16 padding-right=16
             for c in cards key=c.id
               Poster(card=c, href=(toShow and c.show != "" ? showHref(tab, c.show) : cardHref(tab, c)), testId=`${key}-${c.id}`)
+
+// The player's CC button: "CC Off", or the subtitles shown ("CC English"); each press picks the next.
+component CcButton
+  props
+    on: bool
+    label: string
+    press: action
+  view
+    // A small toggle: filled while on, outlined while off; the language is in its spoken label (user, 2026-12-08).
+    // exact-accept lower-colour-one-scheme
+    button press=press testId="cc" color=(on ? "#000000" : "#ffffff") background-color=(on ? "#ffffff" : "rgba(0, 0, 0, 0.55)")
+      // exact-accept lower-colour-one-scheme
+      border-width=2 border-style="solid" border-color="#ffffff" aria-pressed=on
+      aria-label=(on ? `Subtitles: ${label}` : "Subtitles off") border-radius=6 padding="2px 8px" white-space="nowrap"
+      flex-shrink=0 pointer-events="auto" font="-exact-footnote" font-weight=700
+      text "CC"
+
+// No subtitles yet: have mimir-tv find English ones (subtitles.py); it says how it goes beside it.
+// How Find CC is going, beside its button. A day's downloads used up is no failure: a calm note with when they come back.
+component FindNote
+  props
+    line: string
+    limit: bool
+  view
+    if limit
+      // exact-accept lower-colour-one-scheme
+      row testId="cc-limit" align-items="center" gap=8 padding="8px 12px" border-radius=10 max-width="22rem"
+        // exact-accept lower-colour-one-scheme
+        background-color="rgba(28, 28, 30, 0.85)" border-width=1 border-style="solid" border-color="rgba(255, 214, 10, 0.6)"
+        // exact-accept lower-colour-one-scheme
+        image "symbol:timer" color="#ffd60a" width=20
+        // exact-accept lower-colour-one-scheme
+        text line testId="cc-find-line" color="#ffffff" font="-exact-footnote" flex=1
+    else
+      // exact-accept lower-colour-one-scheme
+      text line testId="cc-find-line" color="#ffffff" background-color="rgba(0, 0, 0, 0.55)" padding="4px 10px"
+        border-radius=6 font="-exact-footnote" max-width="22rem"
+
+component FindCcButton
+  props
+    busy: bool
+    press: action
+  view
+    // exact-accept lower-colour-one-scheme
+    button press=press testId="cc-find" color="#ffffff" background-color="rgba(0, 0, 0, 0.55)" disabled=busy
+      aria-label="Find English subtitles" border-radius=8 padding="6px 14px" white-space="nowrap" flex-shrink=0
+      pointer-events="auto"
+      text (busy ? "Finding CC…" : "Find CC")

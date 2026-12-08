@@ -405,6 +405,15 @@ def test_the_gate_is_not_on_the_friend_door(app):
     assert c.get("/api/gate", headers=friend | {"X-Forwarded-Uri": "/System/Info/Public"}).status_code == 404
 
 
+def test_a_friend_gets_cc_choices_only_for_titles_in_their_libraries(app):
+    c, _ = app
+    friend = signed_in(c)
+    assert c.get(f"/api/jf/subtitles/{FILM}", headers=friend).json() == {"tracks": []}
+    assert c.get(f"/api/jf/subtitles/{FAMILY}", headers=friend).status_code == 404
+    assert c.get(f"/api/jf/subtitles/{FAMILY}/2", headers=friend).status_code == 404
+    assert c.post(f"/api/jf/subtitles/{FILM}/find", headers=friend).status_code == 404  # finding is the owner's
+
+
 def test_a_friend_casts_only_to_the_jellyfin_app_on_their_own_tv(app):
     c, _ = app
     friend = signed_in(c)

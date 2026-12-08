@@ -69,21 +69,49 @@ Mac before anyone watches:
    search and try again, then fall back to the unsynced file.
 4. Write the synced `.en.srt` beside the item and refresh it in Jellyfin.
 
-**In the player: CC** (user, 2026-12-07). English only for now.
-1. A CC button in mimir tv's player (phone, TV web shell, Mac). It lists the title's English subtitle tracks
-   (embedded or the `.en.srt` beside it) and Off; the choice is kept per device.
-2. No English track: the button offers "Find English subtitles". mimir-tv searches (as in Fetch), downloads the best
-   match, syncs it to this title's audio (as in Sync), and the player picks it up without starting over. A progress
-   line shows while it works (a sync can take minutes).
-3. Nothing found, or no candidate syncs with confidence: the player says so plainly ("No English subtitles could be
-   found and synced for this title"), and offers nothing half-right.
+**In the player: CC** (user, 2026-12-07). Built 2026-12-07 (subtitles.py, jf_routes' /api/jf/subtitles):
+1. A CC button in mimir tv's player (phone, TV web shell, Mac): Off, then each text subtitle track Jellyfin reads at
+   once (a file beside the title, or one inside a file on this Mac), English first; the choice is kept by name. Exact's
+   video takes no caption track, so the player draws the line for where it is. Not offered: picture subtitles (DVD,
+   Blu-ray), and one inside a stream source's video (Jellyfin fetches the whole film to read it: minutes).
+2. No subtitles: "Find CC" (the owner, films only). mimir-tv searches YIFY Subtitles by the film's IMDb id (no
+   account; the IMDb id is all that leaves the network), lines the best rated English files (up to 3) up with the
+   film's own sound (ffsubsync, offset and frame rate, up to 10 minutes off), keeps the one that fits, writes it beside
+   the film as `<name>.en.srt` and refreshes it in Jellyfin (it shows in 2 seconds), and CC turns it on.
+3. Fit: how much better the lines meet the speech where ffsubsync put them than 3 or 6 seconds off. Measured on a
+   173-minute film: its own subtitles 0.14, synced from 2 s to 5 minutes off; another film's 0.004 or less (ffsubsync
+   reports "success" for those too). The bar is 0.06. None fits: nothing is written, and the player says "No English
+   subtitles could be found and synced for this film."
+
+4. Episodes (2026-12-08): OpenSubtitles (opensubtitles.com's API, with the house's API key) by the series' IMDb id,
+   season and episode number; films try it when YIFY has none that fit. People's own files first (not machine or AI
+   translated), trusted uploaders, then the most downloaded. The first that fits is kept and no more are downloaded:
+   a key without a user login gets 5 downloads a day. When they are used up, the player says so calmly beside CC,
+   with when they come back ("Find CC works again at 6:00 PM"), not as a failure.
+5. Where CC sits (user, 2026-12-08): at the timeline's right end, not the top of the player. The phone's sits just above
+   the player's own controls (Exact's iOS video takes no button in AVKit's bar); the TV's beside remote.js's time bar,
+   shown with it and on Up.
+
+**Next: set it up properly** (user, 2026-12-08). Today the key is a file the owner copies onto the Mac
+(`opensubtitles-key` in the config folder). Make it part of mimir-tv like the stream providers' logins:
+1. Settings (the admin page) gets a Subtitles card: a field for the OpenSubtitles API key, with steps to make one
+   (sign in on opensubtitles.com, not .org; the account's API consumers page; New consumer; copy the key; the
+   "not a VIP package" notice is for people buying downloads in Bazarr or Jellyfin, not for this), and an optional
+   username and password, which lift the day's downloads from 5 to 20. Save, Test (a search, no download), Remove.
+2. The key and login are kept in the vault (`vault.py`: AES-GCM in mimir-tv's database, its key in the Keychain), as
+   the stream providers' and IPTV logins are; never in settings.json, a plain file or a backup. The old file is taken
+   in once and moved to the Trash.
+3. Every state handled plainly, in the player and Settings alike:
+   - No key: Find CC still works for films (YIFY); an episode's says "Subtitles for episodes need an OpenSubtitles API
+     key. Add one in Settings." (Settings for the owner; a friend never sees Find CC.)
+   - The key refused (401/403): "OpenSubtitles didn't accept the API key. Check it in Settings.", and Settings shows it.
+   - The day's downloads used up: the calm note with when they come back (built), and Settings shows how many are left.
+   - OpenSubtitles down or slow: "OpenSubtitles didn't answer. Try again later.", not a stack of detail.
+4. Settings shows what CC has done: titles given subtitles, the last few searches and how each ended.
 
 **Open.**
-- Which tool fits best: try both on a handful of films and compare by ear at three points in each.
-- How much audio is enough, and how long a run takes on the Air.
-- Whether a stream's link stays valid long enough to pull the audio, and how many streams the source allows at once.
-- Privacy: the search sends a film's IMDb id and title to the subtitle site. Nothing else leaves the network.
-- Needs an account on the subtitle site, kept in 1Password.
+- A stream's sound comes at the source's pace: a whole film may take minutes, and the link must stay valid that long.
+- Fetch on adding to My list (Fetch, above), so subtitles are ready before anyone presses Play.
 
 ## Profiles for friends, over Tailscale
 

@@ -109,6 +109,10 @@ def on_apps(title: str, year: int, why: str = "") -> dict:
 
 FORGOTTEN: set[str] = set()  # off Continue watching
 DISMISSED: set[str] = set()  # alerts cleared on the Alerts page
+SUBBED = {"m5"}  # titles with English subtitles (CC)
+FINDING: set[str] = set()  # titles CC's Find is looking for
+LIMITED = {"m3"}  # a title Find CC can't search today: the day's downloads are used up
+LIMIT_NOTE = "Today's subtitle downloads are used up. Find CC works again at 6:00 PM."
 SUGGEST = ["Charade (1963)", "Charlie Chaplin shorts", "Metropolis (1927)"]  # TMDB's titles, as /api/streaming/suggest
 
 # What the mock's POSTs to the source were (a test reads it back through /mock/added).
@@ -486,6 +490,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(details(f)) if f else self.send(404, b"{}", "application/json")
         if p == f"/api/jf/show/{SHOW[0]}":
             return self.json(show_page())
+        if p.startswith("/api/jf/subtitles/") and p.endswith("/find"):  # CC's Find: done at the first check
+            item = p.split("/")[4]
+            if item in FINDING:
+                FINDING.discard(item)
+                SUBBED.add(item)
+                return self.json({"id": item, "state": "done", "message": "English subtitles added.", "label": "English"})
+            return self.json({"id": item, "state": "idle", "message": "", "label": ""})
+        if p.startswith("/api/jf/subtitles/") and p.count("/") == 4:  # CC: m5 (and what Find found) has English
+            item = p.split("/")[4]
+            return self.json({"tracks": [{"index": 2, "label": "English"}] if item in SUBBED else []})
+        if p.startswith("/api/jf/subtitles/") and p.endswith("/2"):  # one line for the whole video: on wherever it is
+            return self.json({"cues": [{"start": 0, "end": 100000, "text": "Hello there"}]})
         if p.startswith("/api/jf/resume/"):
             return self.json({"start": 20.0 if p.endswith("/m5") else 0.0})
         if p.startswith("/api/jf/play/"):
@@ -533,6 +549,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         if self.door("POST"):
             return
+        if self.path.startswith("/api/jf/subtitles/") and self.path.endswith("/find"):
+            item = self.path.split("/")[4]
+            if item in LIMITED:
+                return self.json({"id": item, "state": "limit", "message": LIMIT_NOTE, "label": ""})
+            FINDING.add(item)
+            return self.json({"id": item, "state": "searching", "message": "Looking for English subtitles…", "label": ""})
         if self.path == "/api/alerts/dismiss":
             DISMISSED.update(json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")["ids"])
             return self.send(204, b"", "application/json")

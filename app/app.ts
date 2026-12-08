@@ -537,6 +537,20 @@ const sources: Sources = {
       ? send(base, 'POST', '/api/jf/list', { id })
       : send(base, 'DELETE', `/api/jf/list?id=${encodeURIComponent(id)}`),
   loadStream: async ([base, id]) => stream(base, id),
+  // CC (jf_routes.subtitle_tracks): the title's subtitle choices, and one choice's lines with their times.
+  loadSubtitles: async ([base, id]) =>
+    (await get<{ tracks: { index: number; label: string }[] }>(base, `/api/jf/subtitles/${encodeURIComponent(id)}`)).tracks,
+  // CC's Find (subtitles.py): start a search, and ask where it is.
+  findSubtitles: async ([base, id]) => {
+    const r = await fetch(`${base}/api/jf/subtitles/${encodeURIComponent(id)}/find`, signed({ method: 'POST' }));
+    if (!r.ok) throw new Error(`mimir-tv answered ${r.status}`);
+    return (await r.json()) as { id: string; state: string; message: string; label: string };
+  },
+  checkSubtitles: async ([base, id]) =>
+    get<{ id: string; state: string; message: string; label: string }>(base, `/api/jf/subtitles/${encodeURIComponent(id)}/find`),
+  loadCues: async ([base, id, index]) =>
+    (await get<{ cues: { start: number; end: number; text: string }[] }>(
+      base, `/api/jf/subtitles/${encodeURIComponent(id)}/${encodeURIComponent(index)}`)).cues,
   // The episode that follows (jf_routes.next_episode; {} after the last one, and for a film or a channel).
   loadNext: async ([base, id]) => {
     const n = await get<Raw | Record<string, never>>(base, `/api/jf/next/${encodeURIComponent(id)}`);

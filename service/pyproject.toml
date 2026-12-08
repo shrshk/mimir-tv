@@ -13,6 +13,7 @@ dependencies = [
     "jobkit",
     "qrcode>=8",
     "pillow>=13.0.0",
+    "ffsubsync>=0.5.1",
 ]
 
 [dependency-groups]

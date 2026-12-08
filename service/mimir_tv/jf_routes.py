@@ -26,6 +26,7 @@ from mimir_tv.tv import Tvs, TvError, aimed, tv_address
 from mimir_tv.mylist import LIVE_LIST, ListDates
 from mimir_tv.castdoor import EXTRA_SECONDS, CastLinks
 from mimir_tv.streaming import APPS
+from mimir_tv.subtitles import Finder
 from mimir_tv.profiles import bearer, current, friend
 from mimir_tv.tvlink import TvLink, account
 
@@ -234,6 +235,45 @@ def since(date: str | None) -> float:
         return 0.0
 
 
+# CC: a subtitle track's language as a person reads it (Jellyfin gives ISO 639-2 codes); others as Jellyfin titles them.
+LANGUAGES = {
+    "eng": "English", "hin": "Hindi", "tel": "Telugu", "tam": "Tamil", "kan": "Kannada", "mal": "Malayalam",
+    "mar": "Marathi", "ben": "Bengali", "guj": "Gujarati", "pan": "Punjabi", "urd": "Urdu", "spa": "Spanish",
+    "fra": "French", "fre": "French", "deu": "German", "ger": "German", "ita": "Italian", "por": "Portuguese",
+    "jpn": "Japanese", "kor": "Korean", "zho": "Chinese", "chi": "Chinese", "ara": "Arabic", "rus": "Russian",
+}  # fmt: skip
+CUE_MARKUP = re.compile(r"<[^>]*>|\{\\[^}]*\}")  # <i>, <font …> and SSA's {\an8}: the lines are drawn plain
+
+
+def subtitle_tracks(item: dict) -> list[dict]:
+    """The subtitles CC offers: the text ones Jellyfin reads at once, a subtitle file beside the video or one inside
+    a file on this Mac; English first. Picture subtitles (DVD, Blu-ray) can't be drawn as text, and one inside a
+    stream source's video would have Jellyfin fetch the whole film first (minutes: 2026-12-07)."""
+    src = (item.get("MediaSources") or [{}])[0]
+    local = src.get("Protocol") == "File"
+    found = [
+        s
+        for s in src.get("MediaStreams") or []
+        if s.get("Type") == "Subtitle" and s.get("IsTextSubtitleStream") and (s.get("IsExternal") or local)
+    ]
+    found.sort(key=lambda s: s.get("Language") != "eng")
+    tracks, seen = [], set()
+    for s in found:
+        code = s.get("Language") or ""
+        label = LANGUAGES.get(code) or (s.get("DisplayTitle") or "").split(" - ")[0] or code or "Unknown"
+        label += " (Forced)" if s.get("IsForced") else " (SDH)" if s.get("IsHearingImpaired") else ""
+        n, base = 2, label
+        while label in seen:  # two tracks of one language: each its own name, as CC cycles by name
+            label, n = f"{base} {n}", n + 1
+        seen.add(label)
+        tracks.append({"index": s["Index"], "label": label})
+    return tracks
+
+
+def cue_text(text: str) -> str:
+    return "\n".join(line.strip() for line in CUE_MARKUP.sub("", text).replace("\\N", "\n").split("\n")).strip()
+
+
 def play_source(item: dict) -> str:
     src = (item.get("MediaSources") or [{}])[0]
     streams = src.get("MediaStreams") or []
@@ -315,6 +355,7 @@ def router(
     tv_apps: TvLink | None = None,
     open_mimir: Callable[[str], bool] | None = None,
     friend_base: Callable[[], str] = lambda: "",
+    finder: Finder | None = None,
 ) -> APIRouter:
     """hidden: the providers' own libraries, shown in each provider's section instead of Your library. tvs: the TVs
     in Settings, so a play can name one (open_app and play_app then take its address as tv=). live_roots: the
@@ -325,7 +366,8 @@ def router(
     cast_door (its public address, "" when off): a friend's cast to a plain Chromecast (castdoor.py). tv_apps: the
     mimir tv apps listening on TVs (tvlink.py), where Play on TV goes first; open_mimir(TV address): opens the app on
     a TV in Settings over ADB (False: not installed there). friend_base: the friends' address, where a friend's
-    Chromecast on Tailscale fetches what they cast while the cast door is off."""
+    Chromecast on Tailscale fetches what they cast while the cast door is off. finder: CC's "Find English
+    subtitles" (subtitles.py), at the home door only."""
     api = APIRouter()
 
     def mine(item_id: str) -> None:
@@ -771,6 +813,41 @@ def router(
     def app_ids():
         """What the iPhone's Jellyfin app needs to open an item: the app (Settings: phone_app), and Swiftfin's ids."""
         return guard(jf.app_ids) | {"app": phone_app()}
+
+    @api.get("/api/jf/subtitles/{id}")
+    def subtitles(id: str = Path(pattern=ID)):
+        """The title's CC choices (subtitle_tracks)."""
+        mine(id)
+        return {"tracks": subtitle_tracks(guard(jf.item, id))}
+
+    @api.post("/api/jf/subtitles/{id}/find")
+    def find_subtitles(id: str = Path(pattern=ID)):
+        """CC's "Find English subtitles": starts the search (subtitles.py) and answers where it is."""
+        if not finder:
+            raise HTTPException(404)
+        return finder.start(id)
+
+    @api.get("/api/jf/subtitles/{id}/find")
+    def finding_subtitles(id: str = Path(pattern=ID)):
+        """Where a search is: searching, syncing, done (label: the new track's CC name) or none (message: why)."""
+        if not finder:
+            raise HTTPException(404)
+        return finder.status(id)
+
+    @api.get("/api/jf/subtitles/{id}/{index}")
+    def subtitle(id: str = Path(pattern=ID), index: int = Path(ge=0, le=999)):
+        """One CC track as timed lines of plain text (seconds): the player draws the line for where it is, the same
+        way on the phone, the TV and the Mac (Exact's video takes no caption track)."""
+        mine(id)
+        item = guard(jf.item, id)
+        if not any(t["index"] == index for t in subtitle_tracks(item)):
+            raise HTTPException(404, "No such subtitles")
+        source = item["MediaSources"][0]["Id"]
+        cues = [
+            {"start": e["StartPositionTicks"] / 1e7, "end": e["EndPositionTicks"] / 1e7, "text": cue_text(e["Text"])}
+            for e in guard(jf.subtitle_events, id, source, index)
+        ]
+        return {"cues": [c for c in cues if c["text"]]}
 
     @api.get("/api/jf/resume/{id}")
     def resume_at(id: str = Path(pattern=ID)):
