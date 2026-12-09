@@ -182,16 +182,18 @@ public class MainActivity extends Activity {
         });
     }
 
+    // A tab's own first page: Back from it goes Home, as a TV app's does.
+    private static final java.util.Set<String> TABS = java.util.Set.of("\"/live\"", "\"/search\"", "\"/list\"");
+
     private void back() {
-        if (web.canGoBack()) {
-            web.goBack();
-        } else {
-            // A page opened with nothing behind it (a phone's Play on TV): Back goes Home; at Home it closes.
-            web.evaluateJavascript("location.pathname", path -> {
-                if ("\"/\"".equals(path)) finish();
-                else web.loadUrl(base + "/");
-            });
-        }
+        // Home closes the app, to the TV's home screen, whatever was opened before it: Back walked the whole history
+        // first, so at Home it went to the last title seen, and again and again (2026-12-09).
+        web.evaluateJavascript("location.pathname", path -> {
+            if ("\"/\"".equals(path)) finish();
+            else if (TABS.contains(path)) web.loadUrl(base + "/");
+            else if (web.canGoBack()) web.goBack();
+            else web.loadUrl(base + "/"); // a page opened with nothing behind it (a phone's Play on TV)
+        });
     }
 
     @Override
