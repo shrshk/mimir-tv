@@ -13,7 +13,8 @@ from mimir_tv.app import create_app
 from mimir_tv.jellyfin import Jellyfin
 from mimir_tv.jf_routes import router
 from mimir_tv.mylist import ListDates
-from mimir_tv.profiles import Profile, Sessions, current
+from mimir_tv.profiles import Profile, Sessions, TailnetLinks, current
+from mimir_tv.tailnet import Caller
 from mimir_tv.tv import Tvs
 from mimir_tv.tvlink import TvLink
 
@@ -200,11 +201,15 @@ def app(tmp_path):
         sessions=Sessions(tmp_path / "m.db"),
         private=lambda: {"Family"},
         tv_apps=TV_APPS[0],
+        of_house=lambda ip: ip == OWNER_TS,
+        links=TailnetLinks(tmp_path / "m.db"),
+        who={FRIEND_TS: Caller("ts-amy", "amy@example.org", False), OTHER_TS: Caller("ts-bob", "b@x.net", False)}.get,
     )
     return TestClient(built), dates
 
 
 FRIEND_DOOR = {"X-Mimir-Door": "friend"}
+OWNER_TS, FRIEND_TS, OTHER_TS = "100.64.0.1", "100.101.0.7", "100.102.0.9"  # the owner's phone, a friend's, another's
 FRIENDS_ADDRESS = "https://tv.home.example.com:8920"
 TV_APPS: list = [None]  # the mimir tv apps listening on TVs (tvlink.py)
 OPENED: list[str] = []  # TVs mimir-tv opened the mimir tv app on over ADB
@@ -593,3 +598,34 @@ def test_a_friend_stays_signed_in_unused_for_as_many_days_as_the_house_chose(tmp
     assert sessions.find(token).id == "u1"  # used now: the 3 days start again
     monkeypatch.setattr(profiles.time, "time", lambda: now + 6 * 86400)
     assert sessions.find(token) is None
+
+
+def test_over_tailscale_the_home_door_lets_in_only_the_houses_own_accounts(app):
+    c, _ = app
+    caddy = TestClient(c.app, client=("127.0.0.1", 50000))  # Caddy passes the caller's address in X-Forwarded-For
+    owner, stranger = {"X-Forwarded-For": OWNER_TS}, {"X-Forwarded-For": FRIEND_TS}
+    for method, path in [("GET", "/api/settings/providers"), ("POST", "/mcp"), ("POST", "/api/tv/send")]:
+        assert caddy.request(method, path, headers=owner).status_code == 200, path
+        r = caddy.request(method, path, headers=stranger)
+        assert r.status_code == 403 and "friends' address" in r.json()["detail"], path
+    assert caddy.get("/api/settings/providers", headers={"X-Forwarded-For": "192.168.1.30"}).status_code == 200  # home
+    assert (
+        TestClient(c.app, client=(FRIEND_TS, 5000)).get("/api/settings/providers").status_code == 403
+    )  # not via Caddy
+    friend = signed_in(c)  # the same person at their own door: its rules, not this gate
+    assert caddy.get("/api/me", headers=friend | stranger).json()["role"] == "friend"
+
+
+def test_a_friend_signed_in_from_tailscale_is_theirs_only_from_that_account(app):
+    c, _ = app
+    caddy = TestClient(c.app, client=("127.0.0.1", 50000))
+    login = {"name": "amy", "password": "pw"}
+    r = caddy.post("/api/login", json=login, headers=FRIEND_DOOR | {"X-Forwarded-For": FRIEND_TS})
+    assert r.status_code == 200  # the first sign-in from Tailscale links her account
+    session = FRIEND_DOOR | {"Authorization": f"Bearer {r.json()['token']}"}
+    assert caddy.get("/api/me", headers=session | {"X-Forwarded-For": FRIEND_TS}).json()["role"] == "friend"
+    copied = caddy.get("/api/me", headers=session | {"X-Forwarded-For": OTHER_TS})  # her token on another account
+    assert copied.status_code == 401 and "own Tailscale account" in copied.json()["detail"]
+    r = caddy.post("/api/login", json=login, headers=FRIEND_DOOR | {"X-Forwarded-For": OTHER_TS})
+    assert r.status_code == 403 and "own Tailscale account" in r.json()["detail"]
+    assert caddy.get("/api/me", headers=session | {"X-Forwarded-For": "192.168.1.30"}).status_code == 200  # at home

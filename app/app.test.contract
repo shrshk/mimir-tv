@@ -950,3 +950,23 @@ test "on a TV, an episode with no picture of its own shows the show's poster wit
   clock data
   expect tree has "ep-art-e4"
   expect tree has "ep-e4"
+
+test "a friend's device on Tailscale signs in by its account with no password; elsewhere the screen asks"
+  clock data
+  tap "settings"
+  clock settle
+  type "server" "http://127.0.0.1:8790/friend"
+  tap "save"
+  clock data
+  clock data
+  expect state me.role == "signin"
+  expect tree has "sign-name"
+  tap "sign-settings"
+  clock settle
+  type "server" "http://127.0.0.1:8790/friend-ts"
+  tap "save"
+  clock data
+  clock +10
+  clock data
+  expect state me.role == "friend"
+  expect tree missing "signin"

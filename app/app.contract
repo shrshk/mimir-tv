@@ -431,6 +431,8 @@ component App
   resource tvLink = listenTv(base, tvLabel, linkTry) when tv and base != "" and me.role != "" and not signingIn as shape TvMsg else empty()
   resource pairCode = startPair(base, pairTry) when tv and signingIn as shape PairCode else empty()
   mutation paired as shape SignReply refreshes me, home, list, tvs, extras, sources
+  // A friend's device on Tailscale signs in by its Tailscale account first; the screen asks only when that fails.
+  mutation tailnetSigned as shape SignReply refreshes me, home, list, tvs, extras, sources
   derive tvNoteText = pending(tvSigned) ? "Signing in…" : failed(tvSigned) ? "mimir-tv didn't answer. Try again." : match tvSigned { case some(r) => r.ok ? "Your TV is signed in." : r.error, case none => "" }
   resource houseProfiles = loadProfiles(base) when base != "" and (me.role == "owner" or me.role == "profile") as shape HouseProfile[] else empty()
   resource home = loadHome(base) when base != "" as shape Home else empty()
@@ -906,6 +908,8 @@ component App
     after(1, playFromTv)
   task tvRelink when tv and base != "" and not signingIn and (failed(tvLink) or tvLink.state == "ended") key=linkTry
     after(10000, relinkTv)
+  task tailnetTry when signingIn and base != "" key=base
+    after(1, signInByTailnet)
   task tvPairPoll when tv and signingIn and pairCode.secret != ""
     every(3000, pollPair)
   task tvPairRenew when tv and signingIn key=pairTry
@@ -926,6 +930,9 @@ component App
   action pollPair
     if pairCode.secret != "" and not pending(paired)
       send paired = checkPair(base, pairCode.secret)
+  action signInByTailnet
+    if not pending(tailnetSigned)
+      send tailnetSigned = tailnetSignIn(base)
   action renewPair
     pairTry = pairTry + 1
   action openSettings

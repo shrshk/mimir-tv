@@ -21,12 +21,17 @@ TAILNET = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115
 PASS = ("content-type", "content-length", "content-range", "accept-ranges", "last-modified", "etag")
 
 
-def from_tailnet(peer: str, forwarded: str | None = None) -> bool:
-    """A player away from home: a Tailscale address. Behind Caddy (the peer is this machine) the player's own
-    address is the first one in X-Forwarded-For (Caddy replaces any the player sent: keep it so, no trusted_proxies)."""
-    ip = peer
+def caller_ip(peer: str, forwarded: str | None = None) -> str:
+    """The caller's own address. Behind Caddy (the peer is this machine) it is the first one in X-Forwarded-For
+    (Caddy replaces any the caller sent: keep it so, no trusted_proxies)."""
     if peer in ("127.0.0.1", "::1") and forwarded:
-        ip = forwarded.split(",")[0].strip()
+        return forwarded.split(",")[0].strip()
+    return peer
+
+
+def from_tailnet(peer: str, forwarded: str | None = None) -> bool:
+    """A player away from home: a Tailscale address (see caller_ip)."""
+    ip = caller_ip(peer, forwarded)
     try:
         addr = ipaddress.ip_address(ip)
         return any(addr in net for net in TAILNET if net.version == addr.version)

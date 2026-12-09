@@ -11,7 +11,8 @@ from mimir_tv.app import create_app
 from mimir_tv.friends import Invites, Tailscale
 from mimir_tv.friends import router as friends_router
 from mimir_tv.jellyfin import Jellyfin
-from mimir_tv.profiles import Sessions
+from mimir_tv.profiles import Sessions, TailnetLinks
+from mimir_tv.tailnet import Caller
 from mimir_tv.tvlink import TvLink
 
 ADMIN_KEY = "secret-key"
@@ -119,7 +120,7 @@ def setup(tmp_path):
     fake, ts = FakeJellyfin(), FakeTailscale()
     jf = Jellyfin("http://jf", ADMIN_KEY, transport=httpx.MockTransport(fake))
     db = tmp_path / "m.db"
-    sessions = Sessions(db)
+    sessions, links = Sessions(db), TailnetLinks(db)
     (tmp_path / "ts").write_text("ts-token")
     api = friends_router(
         jf,
@@ -129,8 +130,19 @@ def setup(tmp_path):
         address=lambda: ADDRESS,
         app_link=lambda: "https://testflight.example/join/x",
         tailscale=Tailscale(tmp_path / "ts", lambda: "dev1", transport=httpx.MockTransport(ts)),
+        links=links,
+        who=TAILNET.get,
     )
-    app = create_app(jf, tmp_path / "picks", api, sessions=sessions, private=lambda: {"Family"}, tv_apps=TvLink())
+    app = create_app(
+        jf,
+        tmp_path / "picks",
+        api,
+        sessions=sessions,
+        private=lambda: {"Family"},
+        tv_apps=TvLink(),
+        links=links,
+        who=TAILNET.get,
+    )
     return TestClient(app), fake, ts
 
 
@@ -284,3 +296,29 @@ def test_an_invite_works_for_as_many_days_as_the_house_chose(tmp_path, monkeypat
     code, _ = invites.mint("u1")
     monkeypatch.setattr(friends.time, "time", lambda: now + 4 * 86400)  # minted at 1.5 days: ended at 3.5
     assert invites.take(code) is None
+
+
+# Friends' devices on Tailscale: the address Caddy passes on, and the Tailscale account behind it.
+AMY_TS, BOB_TS = "100.101.0.7", "100.102.0.9"
+TAILNET = {AMY_TS: Caller("ts-amy", "amy@example.org", False), BOB_TS: Caller("ts-bob", "bob@example.net", False)}
+
+
+def test_a_friend_who_joined_from_tailscale_signs_in_from_it_with_no_password_and_from_nothing_else(setup):
+    c, _, _ = setup
+    caddy = TestClient(c.app, client=("127.0.0.1", 50000))
+    amy = add(c)
+    link = c.post(f"/api/friends/{amy['id']}/invite").json()["link"]
+    code = parse_qs(urlsplit(link).query)["code"][0]
+    assert (
+        caddy.post("/api/join", json={"code": code}, headers=FRIEND_DOOR | {"X-Forwarded-For": AMY_TS}).status_code
+        == 200
+    )
+    r = caddy.post("/api/tailnet-sign-in", headers=FRIEND_DOOR | {"X-Forwarded-For": AMY_TS})  # her TV, say
+    assert r.status_code == 200 and r.json()["name"] == "amy"
+    tv = FRIEND_DOOR | {"Authorization": f"Bearer {r.json()['token']}", "X-Forwarded-For": AMY_TS}
+    assert caddy.get("/api/me", headers=tv).json()["role"] == "friend"
+    assert caddy.post("/api/tailnet-sign-in", headers=FRIEND_DOOR | {"X-Forwarded-For": BOB_TS}).status_code == 404
+    assert caddy.post("/api/tailnet-sign-in", headers=FRIEND_DOOR).status_code == 404  # not over Tailscale
+    assert c.post("/api/tailnet-sign-in", headers={"X-Forwarded-For": AMY_TS}).status_code == 404  # the home door
+    assert c.patch(f"/api/friends/{amy['id']}", json={"enabled": False}).json()["enabled"] is False
+    assert caddy.post("/api/tailnet-sign-in", headers=FRIEND_DOOR | {"X-Forwarded-For": AMY_TS}).status_code == 404

@@ -310,3 +310,8 @@ reach the owner's side, Jellyfin's own port and every other app on the server. N
    A request at the friends' door from that login is that friend, with no password (their TV just works once
    Tailscale is on); a password, where still used, works only from the linked login. Turning a friend off still ends
    everything at once.
+
+**Built 2026-12-09.** Step 2 (tailnet.py, profiles.home_door): live the same day; the owner's devices and this Mac
+checked as the house before the restart. Step 3 (profiles.TailnetLinks, POST /api/tailnet-sign-in, a friend's session
+bound to their account; the app tries it before showing the sign-in screen): a friend is linked when they join or
+first sign in from Tailscale. Step 1 waits on the owner (the tailnet policy in Tailscale's admin page).

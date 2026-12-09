@@ -168,9 +168,12 @@ def router(
     address: Callable[[], str],
     app_link: Callable[[], str] = lambda: "",
     tailscale: Tailscale | None = None,
+    links: profiles.TailnetLinks | None = None,
+    who=None,
 ) -> APIRouter:
     """address: the friends' address (https://tv.home.<domain>:8920). app_link: where friends install mimir tv (the
-    TestFlight link; "" until there is one)."""
+    TestFlight link; "" until there is one). links, who: each friend's Tailscale account (profiles.TailnetLinks,
+    tailnet.Identity.caller), linked when they join from Tailscale."""
     api = APIRouter()
     tries: dict[str, list[float]] = {}
 
@@ -229,6 +232,8 @@ def router(
         """Everything a friend holds ends now: sessions (and their Jellyfin tokens), invites."""
         for p in sessions.end_user(user_id):
             jf.sign_out(p.token, p.device)
+        if links is not None:
+            links.unlink(user_id)
         for old in invites.end(user_id):
             if tailscale:
                 tailscale.revoke(old)
@@ -364,6 +369,31 @@ def router(
             raise HTTPException(404, "This invite was used or has ended. Ask for a new one.")
         try:
             signed = jf.sign_in_as(u["Id"], u["Name"])  # a fresh random password nobody sees
+        except JellyfinError as e:
+            raise HTTPException(502, "Jellyfin didn't answer") from e
+        if not signed:
+            raise HTTPException(502, "Jellyfin didn't sign them in")
+        user, token, device = signed
+        if links is not None:
+            _, account = profiles.tailnet_account(request, who)
+            if account:
+                links.link(user["Id"], account)  # joined from Tailscale: this account is theirs
+        p = profiles.Profile(user["Id"], user.get("Name") or "", token, device, friend=True)
+        return {"token": sessions.start(p), "name": p.name}
+
+    @api.post("/api/tailnet-sign-in")
+    def tailnet_sign_in(request: Request):
+        """A friend's device on Tailscale signs in as the profile linked to its Tailscale account, with no password
+        (their TV just opens signed in). 404: no profile is linked to this account (sign in or join first)."""
+        if not profiles.friend_door(request) or links is None:
+            raise HTTPException(404)
+        _, account = profiles.tailnet_account(request, who)
+        user_id = links.user_of(account) if account else ""
+        u = next((x for x in jf.accounts() if x["Id"] == user_id), None) if user_id else None
+        if not u or not profiles.friends_account(u) or (u.get("Policy") or {}).get("IsDisabled"):
+            raise HTTPException(404, "No profile is linked to this Tailscale account")
+        try:
+            signed = jf.sign_in_as(u["Id"], u["Name"])  # a fresh random password nobody sees, as an invite does
         except JellyfinError as e:
             raise HTTPException(502, "Jellyfin didn't answer") from e
         if not signed:

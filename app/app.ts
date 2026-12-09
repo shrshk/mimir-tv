@@ -302,6 +302,14 @@ const sources: Sources = {
     const p = (await r.json()) as { code: string; secret: string };
     return { code: p.code, secret: p.secret };
   },
+  // A friend's device on Tailscale: the profile linked to its Tailscale account signs in with no password
+  // (profiles.py /api/tailnet-sign-in). Not linked (404) or not on Tailscale: the sign-in screen stays.
+  tailnetSignIn: async ([base], store) => {
+    const r = await fetch(`${base}/api/tailnet-sign-in`, { method: 'POST' });
+    if (!r.ok) return { ok: false, error: '' };
+    await store.set(TOKEN, ((await r.json()) as { token: string }).token);
+    return { ok: true, error: '' };
+  },
   checkPair: async ([base, secret], store) => {
     const r = await fetch(`${base}/api/tv/pair/check`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret }),

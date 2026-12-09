@@ -39,6 +39,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from mimir_tv.hls import caller_ip, from_tailnet
+
 DOOR = "x-mimir-door"
 SESSION_DAYS = 90
 ID = r"[0-9a-f]{32}"
@@ -49,6 +51,7 @@ FRIEND_ROUTES = [
     for m, p in [
         ("POST", r"/api/login"),
         ("POST", r"/api/join"),
+        ("POST", r"/api/tailnet-sign-in"),
         ("POST", r"/api/tv-code"),
         ("GET", r"/api/tv/listen"),
         ("POST", r"/api/tv/ack"),
@@ -73,7 +76,13 @@ FRIEND_ROUTES = [
         ("OPTIONS", r"/jf/(Videos|Items)/.*"),
     ]
 ]
-OPEN = {("POST", "/api/login"), ("POST", "/api/join"), ("POST", "/api/tv/pair"), ("POST", "/api/tv/pair/check")}
+OPEN = {
+    ("POST", "/api/login"),
+    ("POST", "/api/join"),
+    ("POST", "/api/tailnet-sign-in"),
+    ("POST", "/api/tv/pair"),
+    ("POST", "/api/tv/pair/check"),
+}
 ITEM_ID = re.compile(ID)
 IMAGE = re.compile(rf"/jf/Items/{ID}/Images/\w+(/\d+)?")  # Jellyfin serves images to anyone; no session needed
 
@@ -179,12 +188,62 @@ class Sessions:
         return p
 
 
+class TailnetLinks:
+    """Each friend profile's Tailscale account (its user id from `tailscale whois`), linked when they join or first
+    sign in from Tailscale. A linked profile signs in from that account with no password (POST
+    /api/tailnet-sign-in) and from no other: a password or a session token used from another Tailscale account is
+    refused. One account links one profile (the newest)."""
+
+    def __init__(self, db: Path):
+        self.db = sqlite3.connect(db, check_same_thread=False)
+        self.lock = threading.Lock()
+        with self.lock, self.db:
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS tailnet_links (user_id TEXT PRIMARY KEY, ts_user TEXT NOT NULL UNIQUE)"
+            )
+
+    def link(self, user_id: str, ts_user: str) -> None:
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM tailnet_links WHERE ts_user = ? OR user_id = ?", (ts_user, user_id))
+            self.db.execute("INSERT INTO tailnet_links VALUES (?, ?)", (user_id, ts_user))
+
+    def ts_of(self, user_id: str) -> str:
+        with self.lock:
+            row = self.db.execute("SELECT ts_user FROM tailnet_links WHERE user_id = ?", (user_id,)).fetchone()
+        return row[0] if row else ""
+
+    def user_of(self, ts_user: str) -> str:
+        with self.lock:
+            row = self.db.execute("SELECT user_id FROM tailnet_links WHERE ts_user = ?", (ts_user,)).fetchone()
+        return row[0] if row else ""
+
+    def unlink(self, user_id: str) -> None:
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM tailnet_links WHERE user_id = ?", (user_id,))
+
+
+def tailnet_account(request: Request, who) -> tuple[bool, str]:
+    """(whether the caller came over Tailscale, its person's Tailscale user id: "" when unknown or a tagged device).
+    who(address): tailnet.Identity.caller."""
+    peer = request.client.host if request.client else ""
+    forwarded = request.headers.get("x-forwarded-for")
+    if who is None or not from_tailnet(peer, forwarded):
+        return False, ""
+    c = who(caller_ip(peer, forwarded))
+    return True, (c.user_id if c and not c.tagged else "")
+
+
+OTHER_ACCOUNT = "This profile signs in only from its own Tailscale account"
+
+
 class Login(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     password: str = Field(max_length=200)
 
 
-def router(jf, sessions: Sessions, private: Callable[[], set[str]] = set) -> APIRouter:
+def router(
+    jf, sessions: Sessions, private: Callable[[], set[str]] = set, links: TailnetLinks | None = None, who=None
+) -> APIRouter:
     """private: the libraries no friend ever gets (their posters stay hidden from anyone without a token too)."""
     api = APIRouter()
 
@@ -230,6 +289,13 @@ def router(jf, sessions: Sessions, private: Callable[[], set[str]] = set) -> API
             if not at_friend_door and friends_account(user)
             else ""
         )
+        if at_friend_door and links is not None and not refused:
+            over, account = tailnet_account(request, who)
+            bound = links.ts_of(user["Id"])
+            if over and bound and account != bound:
+                refused = OTHER_ACCOUNT
+            elif over and account and not bound:
+                links.link(user["Id"], account)  # first sign-in from Tailscale: this account is theirs
         if refused:
             jf.sign_out(token, device)
             raise HTTPException(403, refused)
@@ -307,7 +373,34 @@ def jellyfin_token(request: Request, query: list[tuple[str, str]]) -> str:
     return next((v for k, v in query if k.lower() in ("api_key", "apikey")), "")
 
 
-def door(sessions: Sessions | None, visible: Callable[[str], bool] = lambda item_id: True):
+NOT_THE_HOUSE = (
+    "This Tailscale account isn't one of this house's. Friends use the friends' address from their invite; "
+    "someone in the house is added in Settings (house_tailscale_logins)."
+)
+
+
+def home_door(of_house: Callable[[str], bool]):
+    """At the home door (the owner's side), a caller over Tailscale must be one of the house's own accounts
+    (tailnet.py): a friend the server is shared with has a tailnet address too. Callers on the home network and on
+    this Mac are let in as before; the friend door has its own rules (door, below)."""
+
+    async def middleware(request: Request, call_next):
+        if not friend_door(request):
+            peer = request.client.host if request.client else ""
+            forwarded = request.headers.get("x-forwarded-for")
+            if from_tailnet(peer, forwarded) and not await run_in_threadpool(of_house, caller_ip(peer, forwarded)):
+                return JSONResponse({"detail": NOT_THE_HOUSE}, 403)
+        return await call_next(request)
+
+    return middleware
+
+
+def door(
+    sessions: Sessions | None,
+    visible: Callable[[str], bool] = lambda item_id: True,
+    links: TailnetLinks | None = None,
+    who=None,
+):
     """The friend door, as an app middleware: refuses what friends can't use and runs the rest as the friend.
     visible(item id): whether the friend may reach it (asked as the friend); a request naming any other is 404."""
 
@@ -330,6 +423,11 @@ def door(sessions: Sessions | None, visible: Callable[[str], bool] = lambda item
         p = sessions.find(bearer(request))
         if not p or not p.friend:
             return JSONResponse({"detail": "Sign in first"}, 401)
+        if links is not None and (bound := links.ts_of(p.id)):
+            # A linked profile's session works only from its own Tailscale account (a copied token is no use).
+            over, account = await run_in_threadpool(tailnet_account, request, who)
+            if over and account != bound:
+                return JSONResponse({"detail": OTHER_ACCOUNT}, 401)
         token = current.set(p)
         try:
             for item_id in named_items(path, request.query_params.multi_items()):

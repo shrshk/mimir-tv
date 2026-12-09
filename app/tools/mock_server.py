@@ -218,6 +218,7 @@ NEXT = {"e2": "e3", "e1": "e2"}  # jf_routes.next_episode
 # The friends' door (profiles.py), at /friend on the mock: every /api route but sign-in needs a session (Bearer or
 # ?mt=), the owner's parts answer 404. One friend, "ana" with password "pw" (test values).
 FRIEND = "/friend"
+LINKED = "/friend-ts"  # the same door, from a device whose Tailscale account is linked to Ana's profile
 SESSIONS: set[str] = set()
 # The house's profiles at the home door: the owner (no session), "Kid" (no password) and "Gran" (password "pw2").
 PROFILES = [
@@ -244,10 +245,21 @@ class Handler(BaseHTTPRequestHandler):
         self.no_overlay = self.path.startswith("/nooverlay/")  # the home door, with a TV that lacks the overlay app
         if self.no_overlay:
             self.path = self.path[len("/nooverlay"):]
+        linked = self.path.startswith(LINKED + "/")
+        if linked:
+            self.path = FRIEND + self.path[len(LINKED):]
         if not self.path.startswith(FRIEND + "/"):
             return self.home_door(method, urlsplit(self.path).path)
         self.path = self.path[len(FRIEND):]
         u = urlsplit(self.path)
+        if method == "POST" and u.path == "/api/tailnet-sign-in":
+            if not linked:
+                self.send(404, b'{"detail":"No profile is linked to this Tailscale account"}', "application/json")
+                return True
+            token = f"t-{len(SESSIONS) + 1}"
+            SESSIONS.add(token)
+            self.json({"token": token, "name": "Ana"})
+            return True
         if method == "POST" and u.path == "/api/tv/pair":
             PAIR_CHECKS[0] = 0
             self.json({"code": "246810", "secret": "pair-secret-1"})

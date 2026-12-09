@@ -58,6 +58,7 @@ from mimir_tv.streaming import router as streaming_router
 from mimir_tv.subtitle_account import Account
 from mimir_tv.subtitle_account import router as subtitles_settings_router
 from mimir_tv.subtitles import FFMPEG, Finder, Tools, Yify, sound_of
+from mimir_tv.tailnet import Identity
 from mimir_tv.taste import Taste
 from mimir_tv.taste import router as taste_router
 from mimir_tv.tv import TvError, Tvs
@@ -114,12 +115,20 @@ def create_app(
     sessions: profiles.Sessions | None = None,
     private: Callable[[], set[str]] = set,
     tv_apps: TvLink | None = None,
+    of_house: Callable[[str], bool] | None = None,
+    links: profiles.TailnetLinks | None = None,
+    who: Callable | None = None,
 ) -> FastAPI:
     """other_paths(path, request): answers a GET for a path nothing here uses (the provider plugins' own paths), or
     None for a 404. hosts: the names it is reached by besides addresses, .local and tailnet names (None: any).
-    sessions: friends' sign-ins (profiles.py); without it the friend door answers nothing."""
+    sessions: friends' sign-ins (profiles.py); without it the friend door answers nothing. of_house(tailnet address):
+    whether that Tailscale device is one of the house's (tailnet.py); at the home door any other is refused (None:
+    every tailnet address is let in, as before). links, who: friends' Tailscale accounts (profiles.TailnetLinks) and
+    who a tailnet address is (tailnet.Identity.caller)."""
     app = FastAPI(title="mimir-tv")
-    app.middleware("http")(profiles.door(sessions, jf.visible))
+    if of_house is not None:
+        app.middleware("http")(profiles.home_door(of_house))
+    app.middleware("http")(profiles.door(sessions, jf.visible, links, who))
     app.middleware("http")(play_log)  # outermost: sees what the door and the routes answered
 
     @app.middleware("http")
@@ -140,7 +149,7 @@ def create_app(
     for r in routers:
         app.include_router(r)
     if sessions is not None:
-        app.include_router(profiles.router(jf, sessions, private))
+        app.include_router(profiles.router(jf, sessions, private, links, who))
     if tv_apps is not None:
         app.include_router(tvlink_router(tv_apps, sessions, jf))
 
@@ -465,6 +474,9 @@ def main() -> None:
     play_app = (lambda item_id, ms, tv="": tv_answer(lambda: tvs.get(tv).play_in_wholphin(item_id, ms))) if tv else None
     # Provider plugins (catalog.py): the ones in Settings whose plugin is installed.
     catalogs = Catalogs(config, vault, data)
+    # Who calls over Tailscale (tailnet.py), and each friend profile's own Tailscale account.
+    identity = Identity(lambda: settings.load(config)["house_tailscale_logins"])
+    links = profiles.TailnetLinks(data / "mimir-tv.db")
     # The mimir tv apps on TVs (tvlink.py): Play on TV goes to them first.
     tv_apps = TvLink()
     # Friends' sign-ins (profiles.py) and the owner's admin for their accounts and invites (friends.py).
@@ -574,6 +586,8 @@ def main() -> None:
             address=lambda: settings.load(config)["friends_address"],
             app_link=lambda: settings.load(config)["app_link"],
             tailscale=Tailscale(config / "tailscale-api-token", lambda: settings.load(config)["tailscale_device"]),
+            links=links,
+            who=identity.caller,
         )
     )
     # The MCP endpoint for an assistant (OpenClaw), behind its own token (D8).
@@ -615,6 +629,10 @@ def main() -> None:
         sessions=sessions,
         private=private,
         tv_apps=tv_apps,
+        # The home door over Tailscale: only the house's own accounts (the owner's, as this Mac's, and Settings').
+        of_house=identity.of_house,
+        links=links,
+        who=identity.caller,
     )
     # No access log: query strings carry signed links and, for a plugin's own API, its login.
     uvicorn.run(app, host=cfg["host"], port=cfg["port"], access_log=False)
