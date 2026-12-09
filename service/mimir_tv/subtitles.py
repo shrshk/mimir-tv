@@ -38,6 +38,7 @@ import httpx
 import webrtcvad
 
 from mimir_tv.jellyfin import Jellyfin, JellyfinError
+from mimir_tv.recs import codes
 
 FFMPEG = "/Applications/Jellyfin.app/Contents/MacOS/ffmpeg"  # Jellyfin's own
 YIFY = "https://yifysubtitles.ch"
@@ -63,6 +64,7 @@ PAGE = re.compile(r'href="(/subtitles/[a-z0-9-]+)"')
 ZIP = re.compile(r'href="(/subtitle/[a-z0-9-]+\.zip)"')
 TIME = re.compile(r"(\d+):(\d\d):(\d\d)[,.](\d{1,3})\s*-->\s*(\d+):(\d\d):(\d\d)[,.](\d{1,3})")
 
+ENGLISH_ONLY = "Find CC is for English-language titles for now."
 NONE_FOUND = "No English subtitles could be found for this {}."
 NONE_FIT = "No English subtitles could be found and synced for this {}."
 NO_KEY = "Subtitles for episodes need an OpenSubtitles API key. Add one in Settings."
@@ -439,6 +441,17 @@ def name_of(item: dict) -> str:
     return item.get("Name") or ""
 
 
+def title_language(show: dict, tmdb: Callable[[str, str], str]) -> str:
+    """What a film or show is spoken in, as a TMDB code ("" when unknown): the language mimir-tv's catalogue wrote
+    for it (as a genre; a dub as "Hindi dubbed": the dub's language), else TMDB's original language."""
+    for name in show.get("Genres") or []:
+        found = codes([name.removesuffix(" dubbed")])
+        if found:
+            return found[0]
+    tmdb_id = (show.get("ProviderIds") or {}).get("Tmdb") or ""
+    return tmdb("tv" if show.get("Type") == "Series" else "movie", tmdb_id) if tmdb_id else ""
+
+
 class Finder:
     """CC's search, one title at a time, in the background. source(item) is where its sound is read from: the file
     on this Mac, or a stream source's freshly signed link (None: nowhere). opensubtitles() is the
@@ -455,16 +468,38 @@ class Finder:
         wait: float = 20,
         opensubtitles: Callable[[], OpenSubtitles | None] = lambda: None,
         choices: Callable[[], dict] = lambda: {"cc_sources": ["yify", "opensubtitles"]},
+        tmdb_language: Callable[[str, str], str] = lambda kind, tmdb_id: "",
     ):
         self.jf, self.yify, self.tools, self.source, self.begin, self.wait = jf, yify, tools, source, start, wait
         self.opensubtitles = opensubtitles
         self.choices = choices  # Settings: cc_sources, read at each search (English is the one language for now)
+        self.tmdb_language = (
+            tmdb_language  # Streaming.original_language: a title's language when the catalogue's is unknown
+        )
+        self.languages: dict[str, str] = {}  # each film's or show's, as asked
         self.names: dict[str, str] = {}  # each title's name, for Settings' list of recent searches
         self.history: deque[dict] = deque(maxlen=RECENT)
         self.waiting: deque[str] = deque()
         self.lock = threading.Lock()
         self.states: dict[str, dict] = {}
         self.busy = ""
+
+    def language(self, item: dict) -> str:
+        """The film's, or an episode's show's, language (TMDB code; "" unknown), kept once asked."""
+        show_id = item.get("SeriesId") if item.get("Type") in ("Episode", "Season") else item.get("Id")
+        show_id = show_id or item.get("Id") or ""
+        if show_id not in self.languages:
+            show = item if show_id == item.get("Id") else self.jf.details(show_id)
+            self.languages[show_id] = title_language(show, self.tmdb_language)
+        return self.languages[show_id]
+
+    def offered(self, item_id: str) -> bool:
+        """Whether Find CC is for this title: English subtitles, for English-language titles only (for now). Unknown
+        languages are offered."""
+        try:
+            return self.language(self.jf.details(item_id)) in ("", "en")
+        except JellyfinError:
+            return True
 
     def status(self, item_id: str) -> dict:
         return {"id": item_id, "state": "idle", "message": "", "label": "", "progress": 0} | self.states.get(
@@ -534,6 +569,8 @@ class Finder:
         item = self.jf.details(item_id)
         noun = "episode" if item.get("Type") == "Episode" else "film"
         self.names[item_id] = name_of(item)
+        if self.language(item) not in ("", "en"):
+            return self.set(item_id, "none", ENGLISH_ONLY)
         found = self.search(item)
         if isinstance(found, str):
             return self.set(item_id, "none", found)

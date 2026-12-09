@@ -175,6 +175,14 @@ test "a film's page offers Find CC, and says CC once it has subtitles"
   clock data
   expect tree has "title-cc-has"
 
+test "a film in another language offers no Find CC, on its page or in the player"
+  at "/title/m10"
+  clock data
+  expect tree missing "title-cc-find"
+  tap "play"
+  clock data
+  expect tree missing "cc-find"
+
 test "when the day's subtitle downloads are used up, Find CC says so calmly, with when they come back"
   at "/title/m3"
   clock data
