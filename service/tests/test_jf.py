@@ -1426,3 +1426,22 @@ def test_the_iphones_copy_declares_the_films_real_bitrate_so_its_player_waits_fo
     film["MediaSources"][0]["MediaStreams"] = [{"Type": "Video", "Codec": "h264"}, {"Type": "Audio", "Codec": "aac"}]
     to = c.get(f"/api/jf/play/{MOVIE}", params={"subs": 1}, follow_redirects=False).headers["location"]
     assert "VideoBitrate=20000000" in to  # not known: a safe high rate, never Jellyfin's 256 kbit/s
+
+
+def test_the_iphone_gets_surround_sound_mixed_to_stereo_and_the_picture_still_copied(tmp_path, monkeypatch):
+    # 2026-12-09: an episode with 5.1 AAC copied as it was: the iPhone's player read the playlists and never asked
+    # for a part. Every title it played had two channels.
+    show = item(MOVIE, "Family Show 5.1", "Episode")
+    show["MediaSources"][0]["MediaStreams"] = [
+        {"Type": "Video", "Codec": "h264", "BitRate": 3_300_000},
+        {"Type": "Audio", "Codec": "aac", "BitRate": 128_000, "Channels": 6},
+    ]
+    monkeypatch.setitem(ITEMS, MOVIE, show)
+    _, c, _ = setup(tmp_path)
+    to = c.get(f"/api/jf/play/{MOVIE}", params={"subs": 1}, follow_redirects=False).headers["location"]
+    assert "AllowVideoStreamCopy=true" in to and "VideoCodec=h264" in to  # the picture: no work for the Air
+    assert "AllowAudioStreamCopy" not in to and "TranscodingMaxAudioChannels=2" in to and "AudioCodec=aac" in to
+
+    show["MediaSources"][0]["MediaStreams"][1]["Channels"] = 2  # stereo: copied as before
+    to = c.get(f"/api/jf/play/{MOVIE}", params={"subs": 1}, follow_redirects=False).headers["location"]
+    assert "AllowAudioStreamCopy=true" in to and "TranscodingMaxAudioChannels" not in to

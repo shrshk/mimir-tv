@@ -308,12 +308,18 @@ def play_source(item: dict, subtitle: int | None = None, hls: bool = False) -> s
             # and again (2026-12-08). The video's a little above the source's, so Jellyfin still copies it.
             vb = next((s.get("BitRate") for s in streams if s.get("Type") == "Video"), None) or src.get("Bitrate")
             ab = next((s.get("BitRate") for s in streams if s.get("Type") == "Audio"), None)
-            rates = f"&VideoBitrate={int(vb * 1.05) if vb else UNKNOWN_RATE}" + (
-                f"&AudioBitrate={int(ab)}" if ab else ""
+            # Surround sound mixed to stereo (a little work for the Air, the picture still copied): the iPhone's
+            # player read the playlists of a 5.1 AAC episode copied as it was and never asked for a part (2026-12-09).
+            channels = next((s.get("Channels") for s in streams if s.get("Type") == "Audio"), None) or 2
+            sound = (
+                "&AudioCodec=aac&TranscodingMaxAudioChannels=2&AudioBitrate=192000"
+                if channels > 2
+                else f"&AudioCodec={audio}&AllowAudioStreamCopy=true" + (f"&AudioBitrate={int(ab)}" if ab else "")
             )
             return (
-                f"/jf/Videos/{item['Id']}/master.m3u8?MediaSourceId={sid}&VideoCodec={video}&AudioCodec={audio}"
-                f"&AllowVideoStreamCopy=true&AllowAudioStreamCopy=true&SegmentContainer=mp4&MinSegments=1{rates}{carried}"
+                f"/jf/Videos/{item['Id']}/master.m3u8?MediaSourceId={sid}&VideoCodec={video}{sound}"
+                f"&AllowVideoStreamCopy=true&SegmentContainer=mp4&MinSegments=1"
+                f"&VideoBitrate={int(vb * 1.05) if vb else UNKNOWN_RATE}{carried}"
             )
         return play_source(item) + carried
     if direct:
