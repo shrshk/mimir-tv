@@ -16,8 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from mimir_tv import mirror, onapps, settings
-from mimir_tv.onapps import codes
-from mimir_tv.recs import CODES
+from mimir_tv.recs import CODES, codes
 from mimir_tv.catalog import CatalogError, Catalogs
 from mimir_tv.catalog_routes import roots
 from mimir_tv.jellyfin import Jellyfin, JellyfinError

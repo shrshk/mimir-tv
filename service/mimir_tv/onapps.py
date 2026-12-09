@@ -16,10 +16,8 @@ import httpx
 
 from mimir_tv import badges
 from mimir_tv.mirror import folder_name, write_details
-from mimir_tv.recs import codes
 from mimir_tv.streaming import Streaming
 
-# Language names as catalogues and Settings write them -> TMDB's codes (a title's original language).
 TRENDING = "Trending on your apps"  # mimir-tv's home row names, kept for the playlists
 LIBRARY = "On my apps"  # its Jellyfin library (movies), at <media_root>/apps
 STATE = ".onapps.json"

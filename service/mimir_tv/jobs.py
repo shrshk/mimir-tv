@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse
 from jobkit import Jobs
 from pydantic import BaseModel
 
-from mimir_tv import grouping, mirror, onapps, settings, wholphin
+from mimir_tv import grouping, mirror, onapps, recs, settings, wholphin
 from mimir_tv.catalog import CatalogError, Catalogs, Job
 from mimir_tv.catalog_routes import libraries, roots
 from mimir_tv.jellyfin import Jellyfin, JellyfinError
@@ -179,7 +179,7 @@ def on_my_apps(jobs: Jobs, streaming, jf: Jellyfin, media_root: Path, base: str,
             run.summary = "no TMDB token (Settings)"
             return run.summary
         root = media_root / "apps"
-        langs = onapps.codes(cfg["library_languages"])
+        langs = recs.codes(cfg["library_languages"])
         done = onapps.fill(
             streaming,
             root,
