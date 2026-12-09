@@ -86,6 +86,7 @@ const CARDS = [
       <button type="button" class="ghost" data-rmprov="${esc(p.id)}">Remove</button></div>${(p.info || []).map(i => `<div class="row" style="justify-content:space-between;gap:8px">
       <span class="mute" style="min-width:0;overflow-wrap:anywhere">${esc(i.label)}: <code>${esc(i.value)}</code></span>
       <button type="button" class="ghost" data-copy="${esc(i.value)}">Copy</button></div>`).join("")}`).join("") || "<span class='mute'>None yet.</span>"}</div>
+    ${providers.length ? `<p class="mute">One provider for now: the catalogue is organized by it. To switch, remove this one, then add the other.</p>` : `
     <label>Name<input type="text" name="pname" placeholder="Home IPTV" maxlength="60"></label>
     <label>Kind<select name="pkind"><option value="xtream">Xtream Codes (server, username, password)</option><option value="m3u">M3U playlist address</option>${kinds.map(k => `<option value="${esc(k.kind)}">${esc(k.label)}</option>`).join("")}</select></label>
     <div data-kind="xtream" style="display:grid;gap:10px">
@@ -97,7 +98,7 @@ const CARDS = [
       <label>Guide (XMLTV) address, optional<input type="url" name="pepg" autocomplete="off"></label></div>
     ${kinds.map(k => `<div data-kind="${esc(k.kind)}" style="display:none;gap:10px">${k.fields.map(f =>
       `<label>${esc(f.label)}<input type="${f.key === "password" ? "password" : f.key === "url" ? "url" : "text"}" data-field="${esc(f.key)}" autocomplete="off"></label>`).join("")}</div>`).join("")}
-    <div class="row"><button type="button" id="addprov">Add provider</button></div>`},
+    <div class="row"><button type="button" id="addprov">Add provider</button></div>`}`},
   {key: "tvapp", title: "TV app", noSave: true, form: c => `
     <p class="mute">mimir-tv on Android TV, Google TV and Fire TV. ${c.tv_apk ? "" : "No app here yet: build it from android/ in the mimir-tv repo (its README says how) and copy it into mimir-tv's data folder, tv/."}</p>
     <ol class="mute" style="margin:0;padding-left:18px;display:grid;gap:4px">
@@ -356,6 +357,12 @@ function bind() {
   });
   const pf = document.querySelector("form[data-card=providers]");
   if (pf) {
+    const msg = pf.querySelector("[data-msg]");
+    pf.querySelectorAll("[data-rmprov]").forEach(b => b.onclick = async () => {
+      if (await send("DELETE", "api/settings/providers/" + b.dataset.rmprov, null, msg) !== null) { await loadProviders(); render(); }
+    });
+  }
+  if (pf && pf.querySelector("#addprov")) {  // the add form shows only while there is no provider (one at a time)
     const kind = pf.querySelector("[name=pkind]"), msg = pf.querySelector("[data-msg]");
     kind.onchange = () => pf.querySelectorAll("[data-kind]").forEach(d => d.style.display = d.dataset.kind === kind.value ? "grid" : "none");
     pf.querySelector("#addprov").onclick = async () => {
@@ -371,9 +378,6 @@ function bind() {
       const out = await send("POST", "api/settings/providers", body, msg);
       if (out) { msg.className = "msg ok"; msg.textContent = iptv ? `Added: ${out.channels} channels. Jellyfin is loading the guide.` : "Added: it shows on Home now."; await loadProviders(); render(); }
     };
-    pf.querySelectorAll("[data-rmprov]").forEach(b => b.onclick = async () => {
-      if (await send("DELETE", "api/settings/providers/" + b.dataset.rmprov, null, msg) !== null) { await loadProviders(); render(); }
-    });
   }
   $("#backupnow")?.addEventListener("click", async e => {
     const msg = e.target.closest("form").querySelector("[data-msg]");

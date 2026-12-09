@@ -551,14 +551,14 @@ def test_settings_add_a_plugin_provider_after_checking_its_login(tmp_path, plugi
     assert "s3cret-login" not in stored and vault.get(f"provider:{pid}")["password"] == "s3cret-login"
     assert vault.get(f"provider:{pid}")["player"] == ""  # an optional field may stay empty
     with_player = wrong | {"name": "Other", "password": "s3cret-login", "player": "plugin.video.x", "epg": "kept out"}
-    other = api.post("/api/settings/providers", json=with_player).json()["id"]
-    assert vault.get(f"provider:{other}") == {"user": "me", "password": "s3cret-login", "player": "plugin.video.x"}
-    api.delete(f"/api/settings/providers/{other}")
+    assert "One provider for now" in api.post("/api/settings/providers", json=with_player).json()["detail"]
     found = {r["name"]: r for r in checks.run(config, vault=vault, catalogs=catalogs)}
     assert found["Mine"]["ok"] is True
 
     assert api.delete(f"/api/settings/providers/{pid}").status_code == 204
     assert catalogs.all() == [] and vault.get(f"provider:{pid}") is None
+    other = api.post("/api/settings/providers", json=with_player).json()["id"]  # switched: the other one now
+    assert vault.get(f"provider:{other}") == {"user": "me", "password": "s3cret-login", "player": "plugin.video.x"}
 
 
 def test_without_a_plugin_installed_its_provider_is_left_out(tmp_path, home):

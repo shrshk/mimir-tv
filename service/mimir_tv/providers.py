@@ -47,6 +47,9 @@ class NewProvider(BaseModel):
     password: str = ""
 
 
+ONE_AT_A_TIME = "One provider for now: remove the one you have to switch to another"
+
+
 class ProviderError(Exception):
     pass
 
@@ -155,6 +158,10 @@ class Providers:
         return [{"kind": k, "label": p.label, "fields": p.fields} for k, p in found.items()]
 
     def add(self, body: NewProvider) -> dict:
+        # One provider at a time for now (user, 2026-12-09): the catalogue is organized by the one the house picks,
+        # the stream site or an IPTV service. Several at once is for later.
+        if self.listed():
+            raise ProviderError(ONE_AT_A_TIME)
         if self.catalogs and body.kind in self.catalogs.kinds:
             fields = self.catalogs.kinds[body.kind].fields
             login = {f["key"]: getattr(body, f["key"], "") for f in fields}

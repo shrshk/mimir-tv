@@ -136,8 +136,10 @@ def test_an_xtream_provider_plays_through_jellyfin_and_its_login_stays_in_mimir_
 
 def test_a_playlist_that_is_not_m3u_is_refused(tmp_path):
     c, fake, _, _ = setup(tmp_path)
-    bad = {"name": "x", "kind": "m3u", "url": "http://tv.example/get.php?username=me&password=s3cret&x=1"}
-    assert c.post("/api/settings/providers", json=bad).status_code == 201  # a real playlist behind that address
     page = {"name": "y", "kind": "m3u", "url": "http://tv.example/xmltv.php"}
     assert c.post("/api/settings/providers", json=page).json()["detail"] == "that is not an M3U playlist"
     assert c.post("/api/settings/providers", json={"name": "z", "kind": "m3u", "url": "ftp://x"}).status_code == 422
+    bad = {"name": "x", "kind": "m3u", "url": "http://tv.example/get.php?username=me&password=s3cret&x=1"}
+    assert c.post("/api/settings/providers", json=bad).status_code == 201  # a real playlist behind that address
+    second = c.post("/api/settings/providers", json=bad | {"name": "w"})
+    assert second.status_code >= 400 and "One provider for now" in second.json()["detail"]  # one at a time
