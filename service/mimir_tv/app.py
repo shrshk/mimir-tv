@@ -36,7 +36,6 @@ from mimir_tv import backup, playcheck, profiles, settings
 from mimir_tv import jobs as app_jobs
 from mimir_tv.alerts import SHOW_CHECK, ShowHealth, check_shows
 from mimir_tv.alerts import router as alerts_router
-from mimir_tv.castdoor import CastLinks
 from mimir_tv.catalog import CatalogError, Catalogs
 from mimir_tv.catalog_routes import hidden_libraries, listing, plugin_paths, roots
 from mimir_tv.catalog_routes import router as catalog_router
@@ -114,7 +113,6 @@ def create_app(
     hosts: list[str] | None = None,
     sessions: profiles.Sessions | None = None,
     private: Callable[[], set[str]] = set,
-    signed_out: Callable[[str], None] = lambda user_id: None,
     tv_apps: TvLink | None = None,
 ) -> FastAPI:
     """other_paths(path, request): answers a GET for a path nothing here uses (the provider plugins' own paths), or
@@ -142,7 +140,7 @@ def create_app(
     for r in routers:
         app.include_router(r)
     if sessions is not None:
-        app.include_router(profiles.router(jf, sessions, private, signed_out))
+        app.include_router(profiles.router(jf, sessions, private))
     if tv_apps is not None:
         app.include_router(tvlink_router(tv_apps, sessions, jf))
 
@@ -467,8 +465,6 @@ def main() -> None:
     play_app = (lambda item_id, ms, tv="": tv_answer(lambda: tvs.get(tv).play_in_wholphin(item_id, ms))) if tv else None
     # Provider plugins (catalog.py): the ones in Settings whose plugin is installed.
     catalogs = Catalogs(config, vault, data)
-    # A friend's casts to a plain Chromecast: links the cast door (castdoor.py, its own process) answers.
-    cast_links = CastLinks(data / "mimir-tv.db")
     # The mimir tv apps on TVs (tvlink.py): Play on TV goes to them first.
     tv_apps = TvLink()
     # Friends' sign-ins (profiles.py) and the owner's admin for their accounts and invites (friends.py).
@@ -501,8 +497,6 @@ def main() -> None:
             live_roots=lambda: [str(roots(media_root, entry["id"])["live"]) for entry, _ in catalogs.all()],
             runtime=lambda tmdb_id: streaming.runtime(tmdb_id),  # made below; asked only when a page opens
             direct=lambda link: provider_link(link, port),
-            cast_links=cast_links,
-            cast_door=lambda: settings.load(config)["cast_door"],
             tv_apps=tv_apps,
             open_mimir=lambda host: tvs.get(host).open_mimir_tv(),
             friend_base=lambda: settings.load(config)["friends_address"],
@@ -575,7 +569,6 @@ def main() -> None:
         friends_router(
             jf,
             sessions,
-            cast_links,
             Invites(data / "mimir-tv.db", days=lambda: settings.load(config)["invite_days"]),
             private,
             address=lambda: settings.load(config)["friends_address"],
@@ -621,7 +614,6 @@ def main() -> None:
         hosts=names,
         sessions=sessions,
         private=private,
-        signed_out=cast_links.end,  # a friend who signs out: their cast links end
         tv_apps=tv_apps,
     )
     # No access log: query strings carry signed links and, for a plugin's own API, its login.

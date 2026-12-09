@@ -184,11 +184,8 @@ class Login(BaseModel):
     password: str = Field(max_length=200)
 
 
-def router(
-    jf, sessions: Sessions, private: Callable[[], set[str]] = set, signed_out: Callable[[str], None] = lambda uid: None
-) -> APIRouter:
-    """private: the libraries no friend ever gets (their posters stay hidden from anyone without a token too).
-    signed_out(user id): after a sign-out (the cast door's links for that friend end)."""
+def router(jf, sessions: Sessions, private: Callable[[], set[str]] = set) -> APIRouter:
+    """private: the libraries no friend ever gets (their posters stay hidden from anyone without a token too)."""
     api = APIRouter()
 
     @api.get("/api/gate")
@@ -244,7 +241,6 @@ def router(
         p = sessions.end(bearer(request))
         if p:
             jf.sign_out(p.token, p.device)
-            signed_out(p.id)
 
     @api.get("/api/me")
     def me(request: Request):

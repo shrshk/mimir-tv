@@ -50,6 +50,13 @@ def test_older_language_settings_load_under_todays_names_and_leave_the_file_on_t
     assert settings.load(tmp_path / "none")["library_languages"] == []
 
 
+def test_a_retired_setting_still_starts_and_leaves_the_file_on_the_next_save(tmp_path):
+    (tmp_path / "settings.json").write_text(json.dumps({"cast_door": "", "cast_door_port": 8731, "port": 9000}))
+    assert settings.load(tmp_path)["port"] == 9000 and "cast_door" not in settings.load(tmp_path)
+    settings.save({"mirror_episodes": 5}, tmp_path)
+    assert json.loads((tmp_path / "settings.json").read_text()) == {"port": 9000, "mirror_episodes": 5}
+
+
 def test_every_setting_has_its_place_and_its_words():
     from mimir_tv.settings import GROUPS, SETTINGS
 

@@ -33,7 +33,6 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from mimir_tv import profiles
-from mimir_tv.castdoor import CastLinks
 from mimir_tv.jellyfin import JellyfinError
 
 HIDDEN = "mimir-hidden"
@@ -164,7 +163,6 @@ its code in mimir tv (Settings > Sign in a TV)."""
 def router(
     jf,
     sessions: profiles.Sessions,
-    links: CastLinks,
     invites: Invites,
     private: Callable[[], set[str]],
     address: Callable[[], str],
@@ -228,10 +226,9 @@ def router(
         }
 
     def cut_off(user_id: str) -> None:
-        """Everything a friend holds ends now: sessions (and their Jellyfin tokens), cast links, invites."""
+        """Everything a friend holds ends now: sessions (and their Jellyfin tokens), invites."""
         for p in sessions.end_user(user_id):
             jf.sign_out(p.token, p.device)
-        links.end(user_id)
         for old in invites.end(user_id):
             if tailscale:
                 tailscale.revoke(old)

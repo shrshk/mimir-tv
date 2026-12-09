@@ -411,8 +411,7 @@ component App
   resource me = loadMe(base) when base != "" as shape Me else empty()
   derive signingIn = me.role == "signin"
   // A friend's profile: the owner's parts (Live TV, the TV doodle, Alerts) are hidden; the server refuses them. A
-  // friend plays on their own TV or Chromecast that runs Tailscale. (The cast door for a Chromecast without Tailscale,
-  // castdoor.py, is parked: Settings cast_door is empty.)
+  // friend plays on their own TV or Chromecast that runs Tailscale.
   derive friend = me.role == "friend"
   mutation signedIn as shape SignReply refreshes me, home, list, tvs, alerts, extras, sources then afterSignIn
   derive signError = pending(signedIn) ? "" : failed(signedIn) ? "mimir-tv didn't answer. Try again." : match signedIn { case some(r) => r.error, case none => "" }

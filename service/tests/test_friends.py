@@ -8,7 +8,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mimir_tv.app import create_app
-from mimir_tv.castdoor import CastLinks
 from mimir_tv.friends import Invites, Tailscale
 from mimir_tv.friends import router as friends_router
 from mimir_tv.jellyfin import Jellyfin
@@ -120,12 +119,11 @@ def setup(tmp_path):
     fake, ts = FakeJellyfin(), FakeTailscale()
     jf = Jellyfin("http://jf", ADMIN_KEY, transport=httpx.MockTransport(fake))
     db = tmp_path / "m.db"
-    sessions, links = Sessions(db), CastLinks(db)
+    sessions = Sessions(db)
     (tmp_path / "ts").write_text("ts-token")
     api = friends_router(
         jf,
         sessions,
-        links,
         Invites(db),
         lambda: {"Family"},
         address=lambda: ADDRESS,
@@ -133,7 +131,7 @@ def setup(tmp_path):
         tailscale=Tailscale(tmp_path / "ts", lambda: "dev1", transport=httpx.MockTransport(ts)),
     )
     app = create_app(jf, tmp_path / "picks", api, sessions=sessions, private=lambda: {"Family"}, tv_apps=TvLink())
-    return TestClient(app), fake, ts, links
+    return TestClient(app), fake, ts
 
 
 def add(c, name="amy", libraries=("Movies", "Stream"), **kw):
@@ -152,7 +150,7 @@ def joined(c, friend_id) -> dict:
 
 
 def test_the_owner_adds_a_friend_with_the_libraries_picked_and_never_a_private_one(setup):
-    c, fake, _, _ = setup
+    c, fake, _ = setup
     amy = add(c)
     assert amy | {"id": ""} == {
         "id": "", "name": "amy", "libraries": ["Movies", "Stream"], "enabled": True, "mbps": 8,
@@ -175,7 +173,7 @@ def test_the_owner_adds_a_friend_with_the_libraries_picked_and_never_a_private_o
 
 
 def test_only_the_owner_at_home_manages_friends(setup):
-    c, _, _, _ = setup
+    c, _, _ = setup
     amy = add(c)
     kid = c.post("/api/login", json={"name": "Kid", "password": ""}).json()["token"]
     assert c.get("/api/friends", headers={"Authorization": f"Bearer {kid}"}).status_code == 403
@@ -186,7 +184,7 @@ def test_only_the_owner_at_home_manages_friends(setup):
 
 
 def test_the_admin_never_touches_an_account_that_isnt_a_friends(setup):
-    c, fake, _, _ = setup
+    c, fake, _ = setup
     for uid in (OWNER, KID):
         assert c.patch(f"/api/friends/{uid}", json={"enabled": False}).status_code == 404
         assert c.delete(f"/api/friends/{uid}").status_code == 404
@@ -195,7 +193,7 @@ def test_the_admin_never_touches_an_account_that_isnt_a_friends(setup):
 
 
 def test_an_invite_signs_the_friend_in_once_with_no_password_anyone_sees(setup):
-    c, _, ts, _ = setup
+    c, _, ts = setup
     amy = add(c)
     r = c.post(f"/api/friends/{amy['id']}/invite").json()
     assert r["tailscale"] == "https://login.example/inv1" and r["tailscale"] in r["text"]
@@ -217,22 +215,21 @@ def test_an_invite_signs_the_friend_in_once_with_no_password_anyone_sees(setup):
 
 
 def test_wrong_codes_are_limited_per_address(setup):
-    c, _, _, _ = setup
+    c, _, _ = setup
     for _ in range(10):
         assert c.post("/api/join", json={"code": "x" * 22}, headers=FRIEND_DOOR).status_code == 404
     assert c.post("/api/join", json={"code": "x" * 22}, headers=FRIEND_DOOR).status_code == 429
 
 
-def test_turning_a_friend_off_ends_their_sessions_cast_links_and_invite_at_once(setup):
-    c, fake, ts, links = setup
+def test_turning_a_friend_off_ends_their_sessions_and_invite_at_once(setup):
+    c, fake, ts = setup
     amy = add(c)
     friend = joined(c, amy["id"])
-    cast = links.mint(amy["id"], "amy", FILM, "https://lan.example/play?x", 3600)
     pending = parse_qs(urlsplit(c.post(f"/api/friends/{amy['id']}/invite").json()["link"]).query)["code"][0]
     r = c.patch(f"/api/friends/{amy['id']}", json={"enabled": False})
     assert r.status_code == 200 and r.json()["enabled"] is False
     assert c.get("/api/me", headers=friend).status_code == 401
-    assert links.open(cast, "1.2.3.4") is None and fake.signed_out == [amy["id"]]
+    assert fake.signed_out == [amy["id"]]
     assert c.post("/api/join", json={"code": pending}, headers=FRIEND_DOOR).status_code == 404
     assert "2" in ts.revoked
     assert c.post(f"/api/friends/{amy['id']}/invite").status_code == 409  # turn them on first
@@ -240,7 +237,7 @@ def test_turning_a_friend_off_ends_their_sessions_cast_links_and_invite_at_once(
 
 
 def test_removing_a_friend_deletes_their_account_and_ends_everything(setup):
-    c, fake, _, _ = setup
+    c, fake, _ = setup
     amy = add(c)
     friend = joined(c, amy["id"])
     assert c.delete(f"/api/friends/{amy['id']}").status_code == 204
@@ -250,7 +247,7 @@ def test_removing_a_friend_deletes_their_account_and_ends_everything(setup):
 
 
 def test_libraries_and_speed_change_and_an_old_titles_only_setting_is_cleared(setup):
-    c, fake, _, _ = setup
+    c, fake, _ = setup
     amy = add(c)
     fake.users[amy["id"]]["Policy"]["AllowedTags"] = ["mimir-share-amy"]  # set by the old "only titles I share"
     r = c.patch(f"/api/friends/{amy['id']}", json={"libraries": ["Stream"], "mbps": 4})
@@ -260,7 +257,7 @@ def test_libraries_and_speed_change_and_an_old_titles_only_setting_is_cleared(se
 
 
 def test_a_friend_signs_in_their_tv_with_its_quick_connect_code_as_themselves(setup):
-    c, fake, _, _ = setup
+    c, fake, _ = setup
     amy = add(c)
     friend = joined(c, amy["id"])
     assert c.post("/api/tv-code", json={"code": "999999"}, headers=friend).status_code == 404
@@ -270,7 +267,7 @@ def test_a_friend_signs_in_their_tv_with_its_quick_connect_code_as_themselves(se
 
 
 def test_a_new_password_is_shown_once_and_signs_in(setup):
-    c, fake, _, _ = setup
+    c, fake, _ = setup
     amy = add(c)
     pw = c.post(f"/api/friends/{amy['id']}/password").json()["password"]
     assert fake.passwords[amy["id"]] == pw and len(pw) >= 12

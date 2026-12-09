@@ -67,8 +67,6 @@ MIMIR_TV_<NAME> in the environment overrides the file.
 | Setting | Default | Who | What it does |
 |---|---|---|---|
 | `private_libraries` | `["Stream Live", "On my apps"]` | house | Libraries no friend ever gets: the gate on the friends' port hides even their posters. Add the house's own private ones. |
-| `cast_door` | `""` | advanced | The cast door's public address (Tailscale Funnel on its own randomly named node); empty: friends cast only to TVs with Tailscale. |
-| `cast_door_port` | `8731` | advanced | The cast door's local port. |
 | `friends_address` | `""` | house | The friends' address (e.g. https://tv.home.example.com:8920) their invites point at. |
 | `app_link` | `""` | house | Where friends install the app (the TestFlight link). |
 | `invite_days` | `7` | house | How long a friend's invite works. |

@@ -88,14 +88,6 @@ SETTINGS = [
         "Libraries no friend ever gets: the gate on the friends' port hides even their posters. Add the house's own private ones.",
     ),
     Setting(
-        "cast_door",
-        "",
-        FRIENDS,
-        "advanced",
-        "The cast door's public address (Tailscale Funnel on its own randomly named node); empty: friends cast only to TVs with Tailscale.",
-    ),
-    Setting("cast_door_port", 8731, FRIENDS, "advanced", "The cast door's local port."),
-    Setting(
         "friends_address",
         "",
         FRIENDS,
@@ -296,10 +288,15 @@ def tv_apk_path() -> Path:
     return data / "tv" / "mimir-tv.apk"
 
 
+# Settings that no longer do anything, dropped on load so a house's older settings.json still starts: cast_door and
+# cast_door_port (the friends' cast door for Chromecasts without Tailscale, removed 2026-12-09).
+RETIRED = {"cast_door", "cast_door_port"}
+
+
 def upgrade(found: dict) -> dict:
     """Older settings in today's names: mirror_languages and wholphin_home's languages became library_languages,
     wholphin_home's channels wholphin_channels (an empty wholphin_home: Wholphin's rows off)."""
-    found = dict(found)
+    found = {k: v for k, v in found.items() if k not in RETIRED}
     langs = found.pop("mirror_languages", None)
     home = found.pop("wholphin_home", None)
     if home is not None:

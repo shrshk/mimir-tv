@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 
 from mimir_tv import jf_routes
 from mimir_tv.app import create_app
-from mimir_tv.castdoor import CastLinks, door_app
 from mimir_tv.jellyfin import Jellyfin
 from mimir_tv.jf_routes import router
 from mimir_tv.mylist import ListDates
@@ -171,14 +170,9 @@ def app(tmp_path):
     CALLS.clear()
     SIGNED_OUT.clear()
     PLAY_COMMANDS.clear()
-    DOOR_LOG.clear()
-    ACCOUNTS.clear()
-    ACCOUNTS.add(FRIEND)
     jf = Jellyfin("http://jf", ADMIN_KEY, transport=httpx.MockTransport(fake))
     dates = ListDates(tmp_path / "m.db")
-    links = CastLinks(tmp_path / "m.db")
     TV_APPS[0] = TvLink()
-    CAST_DOOR_ON[0] = CAST_DOOR
     NEW_PASSWORDS.clear()
     OPENED.clear()
     OPEN_MIMIR[0] = lambda host: False
@@ -188,8 +182,6 @@ def app(tmp_path):
         "https://lan.example",
         dates=dates,
         direct=lambda link: PROVIDER_LINK,
-        cast_links=links,
-        cast_door=lambda: CAST_DOOR_ON[0],
         friend_base=lambda: FRIENDS_ADDRESS,
         tvs=Tvs(lambda: [{"name": "Living room TV", "host": "192.0.2.10", "kind": "android"}], tmp_path / "adbkey"),
         tv_apps=TV_APPS[0],
@@ -207,27 +199,13 @@ def app(tmp_path):
         connectors={"tv": True},
         sessions=Sessions(tmp_path / "m.db"),
         private=lambda: {"Family"},
-        signed_out=links.end,
         tv_apps=TV_APPS[0],
     )
-    door = door_app(
-        links,
-        lambda uid: uid in ACCOUNTS,
-        lambda src: PROVIDER_LINK if src == ITEMS[STREAM_FILM]["MediaSources"][0]["Path"] else None,
-        lambda item_id: (b"jpg", "image/jpeg"),
-        log=DOOR_LOG.append,
-    )
-    CAST_DOOR_CLIENT[0] = TestClient(door)
     return TestClient(built), dates
 
 
 FRIEND_DOOR = {"X-Mimir-Door": "friend"}
-CAST_DOOR = "https://door.example.ts.net"
-CAST_DOOR_ON = [CAST_DOOR]  # Settings cast_door ("": off, parked)
 FRIENDS_ADDRESS = "https://tv.home.example.com:8920"
-CAST_DOOR_CLIENT: list = [None]  # the cast door's own app (its own process in real use)
-DOOR_LOG: list[str] = []
-ACCOUNTS: set[str] = set()  # friends' Jellyfin accounts that are still there and enabled
 TV_APPS: list = [None]  # the mimir tv apps listening on TVs (tvlink.py)
 OPENED: list[str] = []  # TVs mimir-tv opened the mimir tv app on over ADB
 OPEN_MIMIR: list = [None]  # what opening it does in a test
@@ -470,73 +448,6 @@ def test_a_friends_account_never_gets_the_home_door_and_sessions_stay_at_their_o
     assert {who for who, _ in CALLS} == {OWNER}  # counts for nothing there: no friend rules, no friend token
 
 
-def opened(link: str, ip: str, method: str = "GET") -> httpx.Response:
-    """A Chromecast at that address opens a cast door link (Funnel says who asked in X-Forwarded-For)."""
-    path = link.removeprefix(CAST_DOOR)
-    return CAST_DOOR_CLIENT[0].request(method, path, headers={"X-Forwarded-For": ip}, follow_redirects=False)
-
-
-def test_a_friends_chromecast_gets_the_providers_link_from_the_cast_door_and_nothing_else(app):
-    c, _ = app
-    friend = signed_in(c)
-    r = c.post("/api/jf/cast", json={"id": STREAM_FILM}, headers=friend)
-    assert r.status_code == 200, r.text
-    cast = r.json()
-    assert cast["url"].startswith(f"{CAST_DOOR}/c/") and cast["url"].endswith("/video") and "lan." not in r.text
-    video = opened(cast["url"], "203.0.113.5")
-    assert video.status_code == 302 and video.headers["location"] == PROVIDER_LINK  # redirect only, no video bytes
-    assert opened(cast["url"], "203.0.113.5", "HEAD").status_code == 302
-    assert opened(cast["art"], "203.0.113.5").content == b"jpg"
-    assert opened(cast["url"], "198.51.100.7").status_code == 404  # locked to the first address that opened it
-    token = cast["url"].split("/")[-2]
-    for path in ["/", f"/c/{token}", f"/c/{token}/other", f"/api/jf/play/{STREAM_FILM}", f"/c/{token}/video/x"]:
-        assert CAST_DOOR_CLIENT[0].get(path, headers={"X-Forwarded-For": "203.0.113.5"}).status_code == 404, path
-    assert CAST_DOOR_CLIENT[0].post(f"/c/{token}/video", headers={"X-Forwarded-For": "203.0.113.5"}).status_code == 404
-    assert DOOR_LOG and all(line.startswith("cast door: amy ") and "Stream Film" not in line for line in DOOR_LOG)
-
-
-def test_the_cast_door_mints_only_a_provider_title_the_friend_may_see(app):
-    c, _ = app
-    friend = signed_in(c)
-    assert c.post("/api/jf/cast", json={"id": FAMILY}, headers=friend).status_code == 404  # not theirs
-    r = c.post("/api/jf/cast", json={"id": FILM}, headers=friend)  # a local file: it would need the home upload
-    assert r.status_code == 409 and "Tailscale" in r.text
-    assert c.post("/api/jf/cast", json={"id": STREAM_FILM}, headers=FRIEND_DOOR).status_code == 401
-
-
-def test_a_cast_door_link_ends_with_a_new_cast_a_sign_out_or_a_removed_account(app, monkeypatch):
-    c, _ = app
-    friend = signed_in(c)
-    first = c.post("/api/jf/cast", json={"id": STREAM_FILM}, headers=friend).json()["url"]
-    second = c.post("/api/jf/cast", json={"id": STREAM_FILM}, headers=friend).json()["url"]
-    assert opened(first, "203.0.113.5").status_code == 404  # one cast at a time
-    assert opened(second, "203.0.113.5").status_code == 302
-    c.post("/api/logout", headers=friend)
-    assert opened(second, "203.0.113.5").status_code == 404
-    friend = signed_in(c)
-    third = c.post("/api/jf/cast", json={"id": STREAM_FILM}, headers=friend).json()["url"]
-    ACCOUNTS.clear()  # the owner removes the friend's Jellyfin account; the door sees it within a minute
-    later = __import__("time").monotonic
-    monkeypatch.setattr("mimir_tv.castdoor.time.monotonic", lambda: later() + 61)
-    assert opened(third, "203.0.113.9").status_code == 404
-    ACCOUNTS.add(FRIEND)
-    fourth = c.post("/api/jf/cast", json={"id": STREAM_FILM}, headers=friend).json()["url"]
-    real = __import__("time").time
-    monkeypatch.setattr("mimir_tv.castdoor.time.time", lambda: real() + 3 * 3600)  # past its length + 2 hours
-    assert opened(fourth, "203.0.113.5").status_code == 404
-
-
-def test_the_cast_door_stops_asking_after_many_wrong_tokens_from_one_address(app):
-    c, _ = app
-    good = c.post("/api/jf/cast", json={"id": STREAM_FILM}, headers=signed_in(c)).json()["url"]
-    for i in range(20):
-        assert opened(f"{CAST_DOOR}/c/{'x' * 42}{i % 10}/video", "192.0.2.66").status_code == 404
-    good_path = good.removeprefix(CAST_DOOR)
-    r = CAST_DOOR_CLIENT[0].get(good_path, headers={"X-Forwarded-For": "192.0.2.66"}, follow_redirects=False)
-    assert r.status_code == 404  # even a right token, from that address, for a while
-    assert opened(good, "203.0.113.5").status_code == 302  # other addresses are not held up
-
-
 def test_the_owner_casts_on_the_lan_as_before(app):
     c, _ = app
     r = c.post("/api/jf/cast", json={"id": FILM})
@@ -641,9 +552,8 @@ def test_your_library_lists_each_accounts_own_libraries(app):
     assert [x["title"] for x in c.get("/api/jf/browse", headers=friend).json()["items"]] == ["Movies", "Stream"]
 
 
-def test_with_the_cast_door_off_a_friend_casts_to_a_chromecast_on_tailscale(app):
+def test_a_friend_casts_to_a_chromecast_on_tailscale(app):
     c, _ = app
-    CAST_DOOR_ON[0] = ""
     friend = signed_in(c)
     token = friend["Authorization"].split()[1]
     r = c.post("/api/jf/cast", json={"id": STREAM_FILM}, headers=friend).json()
@@ -655,6 +565,7 @@ def test_with_the_cast_door_off_a_friend_casts_to_a_chromecast_on_tailscale(app)
     assert played.status_code == 200 and played.headers["access-control-allow-origin"] == "*"
     assert c.options(path, headers=FRIEND_DOOR).status_code == 204
     assert c.post("/api/jf/cast", json={"id": FAMILY}, headers=friend).status_code == 404
+    assert c.post("/api/jf/cast", json={"id": STREAM_FILM}, headers=FRIEND_DOOR).status_code == 401  # not signed in
     assert "lan." not in r["url"]
 
 

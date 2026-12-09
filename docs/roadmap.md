@@ -174,10 +174,23 @@ mimir-tv (and the new app) can come later, by signing in as a Jellyfin user inst
 **Steps.**
 1. A script, `scripts/add-friend.sh <name> <library>…`: creates the user, sets the policy above, prints the
    steps to share the machine. Idempotent; a second run fixes drift. `--remove` deletes the user.
-2. The tailnet access rules for `autogroup:shared`, written once, checked with `tailscale` from a test node.
+2. The tailnet access rules for `autogroup:shared`: see "Tailscale identity, before any friend joins" (step 1)
+   under Access.
 3. A test profile end to end: sign in from a device on another tailnet, check it lists only the shared libraries,
    plays a film, and cannot reach SSH, mimir-tv or Immich.
 4. setup.md: a short "Share with a friend" section.
+
+**A friend's TV** (user, 2026-12-09). One supported path: a TV that runs Tailscale itself (every Chromecast sold
+since 2024 is a Google TV and installs it from the Play Store; Apple TV from the App Store), with mimir tv or Jellyfin
+on it, and the phone app if they want it. No casting needed. Setup page for a friend: install Tailscale on the TV,
+sign in with the code on the phone, accept the share, turn on Android's Always-on VPN for Tailscale (or the TV loses
+access after a restart), install mimir tv. A friend with an older Chromecast (no remote) or a smart TV without
+Tailscale buys a current Chromecast.
+
+**Cast door: removed** (2026-12-09). Parked since 2026-12-06; it existed only for Chromecasts that can't run
+Tailscale. castdoor.py and its tests are gone; `cast_door` and `cast_door_port` are retired (an older settings.json
+still loads). A friend casts only to a Chromecast on Tailscale. Left for the owner: remove the door's separate node
+in the Tailscale admin.
 
 **Open.**
 - Stream libraries can be shared. Their `.strm` files point at the resolver by its home-network name, which a
@@ -272,3 +285,28 @@ the server Mac with no sign-in, failed tries limited, a way back in from the ser
 there is one way to sign in, not two.
 
 **Decided for now** (user, 2026-12-09): (a), keep it as is. Revisit after mimir-tv is set up in other homes and shared with friends, when what's convenient and what's safe is clearer from real use.
+
+**Tailscale identity, before any friend joins** (user, 2026-12-09). Found the same day: the server's Tailscale
+rules were Tailscale's default (every port from any tailnet address), and mimir-tv treats any tailnet address as the
+owner (Settings, the home door). A friend who accepts a share has a tailnet address too, so without step 1 they would
+reach the owner's side, Jellyfin's own port and every other app on the server. Nobody was shared in yet.
+
+1. **Friends reach only the friends' port.** The tailnet policy (Tailscale admin page > Access controls) allows the
+   owner's own devices everything and people the server is shared with only TCP 8920:
+   ```json
+   "acls": [
+     {"action": "accept", "src": ["autogroup:member"], "dst": ["*:*"]},
+     {"action": "accept", "src": ["autogroup:shared"], "dst": ["*:8920"]}
+   ]
+   ```
+   Shared users only ever see the devices shared with them, so `*:8920` means the server's friends' port. Check: the
+   server's packet filter lists the shared rule with 8920 only; a test friend reaches 8920 and nothing else (not 443,
+   not Jellyfin's own port, not SSH).
+2. **The owner is a Tailscale account, not a tailnet address.** mimir-tv asks the server's Tailscale who is calling
+   (whois on the caller's address, through Tailscale's local API on the server) and allows Settings and the home door
+   only for the owner's own login (set once at setup). A shared friend's address is refused there even if step 1's
+   rule ever slips.
+3. **Friends sign in by their Tailscale login.** Each friend profile is linked to one Tailscale login when they join.
+   A request at the friends' door from that login is that friend, with no password (their TV just works once
+   Tailscale is on); a password, where still used, works only from the linked login. Turning a friend off still ends
+   everything at once.

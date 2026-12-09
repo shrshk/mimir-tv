@@ -7,12 +7,12 @@ through Jellyfin's HLS, which converts on the Air's hardware."""
 
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor
 import unicodedata
-from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Annotated, Literal
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException, Path, Query, Request
@@ -21,12 +21,11 @@ from pydantic import BaseModel, Field
 
 from mimir_tv.jellyfin import Jellyfin, JellyfinError
 from mimir_tv.kodi import Kodi, KodiError
-from mimir_tv.tv import Tvs, TvError, aimed, tv_address
 from mimir_tv.mylist import LIVE_LIST, ListDates
-from mimir_tv.castdoor import EXTRA_SECONDS, CastLinks
+from mimir_tv.profiles import bearer, friend
 from mimir_tv.streaming import APPS
 from mimir_tv.subtitles import Finder
-from mimir_tv.profiles import bearer, current, friend
+from mimir_tv.tv import TvError, Tvs, aimed, tv_address
 from mimir_tv.tvlink import TvLink, account
 
 FOLDERS = {"CollectionFolder", "Folder", "Series", "Season", "BoxSet", "UserView", "PhotoAlbum"}
@@ -386,8 +385,6 @@ def router(
     fetch: Callable[[str], str] | None = None,
     runtime: Callable[[str], int] = lambda tmdb_id: 0,
     direct: Callable[[str], str | None] = lambda link: None,
-    cast_links: CastLinks | None = None,
-    cast_door: Callable[[], str] = lambda: "",
     tv_apps: TvLink | None = None,
     open_mimir: Callable[[str], bool] | None = None,
     friend_base: Callable[[], str] = lambda: "",
@@ -398,11 +395,10 @@ def router(
     folders of the providers' live channels (their .strm files), whose channels go on My list's own playlist.
     runtime: a movie's minutes by its TMDB id, for a page Jellyfin has none for (a .strm title it has not played).
     direct: a .strm file's resolver link → the provider's freshly signed link (None when it has none), so a friend's
-    player streams a provider's title from the provider itself, not through the home upload. cast_links and
-    cast_door (its public address, "" when off): a friend's cast to a plain Chromecast (castdoor.py). tv_apps: the
+    player streams a provider's title from the provider itself, not through the home upload. tv_apps: the
     mimir tv apps listening on TVs (tvlink.py), where Play on TV goes first; open_mimir(TV address): opens the app on
     a TV in Settings over ADB (False: not installed there). friend_base: the friends' address, where a friend's
-    Chromecast on Tailscale fetches what they cast while the cast door is off. finder: CC's "Find English
+    Chromecast on Tailscale fetches what they cast. finder: CC's "Find English
     subtitles" (subtitles.py), at the home door only."""
     api = APIRouter()
 
@@ -1155,10 +1151,9 @@ def router(
     @api.post("/api/jf/cast")
     def cast(p: Play, request: Request):
         """The phone casts: a link on the LAN name (the Chromecast is not on the tailnet), open for CAST_HOURS. A
-        friend's phone gets a link on the friends' address, for a Chromecast that runs Tailscale (or on the cast door
-        when it is on)."""
+        friend's phone gets a link on the friends' address, for a Chromecast that runs Tailscale."""
         if friend():
-            return friend_cast(p) if cast_door() else tailnet_cast(p, request)
+            return tailnet_cast(p, request)
         item = guard(jf.item, p.id)
         live = item.get("Type") == "TvChannel"
         if not live and item.get("Type") not in PLAYABLE:
@@ -1206,31 +1201,6 @@ def router(
             "title": item.get("Name", ""),
             "sub": item.get("SeriesName") or "",
             "art": f"{base}/jf/Items/{p.id}/Images/Primary",
-        }
-
-    def friend_cast(p: Play) -> dict:
-        """A friend casts to a Chromecast at their home (no Tailscale there): a link on the cast door, minted after
-        Jellyfin, asked as the friend, shows them the item. Only a provider's title: the door hands the Chromecast
-        the provider's own link and never carries video."""
-        mine(p.id)
-        item = guard(jf.item, p.id)
-        if item.get("Type") not in PLAYABLE:
-            raise HTTPException(400, "not a video")
-        door = cast_door().rstrip("/")
-        if not door or cast_links is None:
-            raise HTTPException(501, "Casting from away isn't set up on this server")
-        src = ((item.get("MediaSources") or [{}])[0]).get("Path") or ""
-        if not ((item.get("Path") or "").endswith(".strm") and src.startswith("https://")):
-            raise HTTPException(409, "This title casts only to a TV that runs Tailscale and the Jellyfin app")
-        me = current.get()
-        seconds = (item.get("RunTimeTicks") or 0) / 1e7 + EXTRA_SECONDS
-        token = cast_links.mint(me.id, me.name, p.id, src, seconds)
-        return {
-            "url": f"{door}/c/{token}/video",
-            "type": "video/mp4",
-            "title": item.get("Name", ""),
-            "sub": item.get("SeriesName") or "",
-            "art": f"{door}/c/{token}/art",
         }
 
     def casting(path: str) -> None:
