@@ -110,7 +110,6 @@ def on_apps(title: str, year: int, why: str = "") -> dict:
 FORGOTTEN: set[str] = set()  # off Continue watching
 DISMISSED: set[str] = set()  # alerts cleared on the Alerts page
 SUBBED = {"m5", "e1"}  # titles with English subtitles (CC)
-NOT_ENGLISH = {"m10"}  # stands for a film in another language: Find CC is not for it (English-language titles only)
 FINDING: set[str] = set()  # titles CC's Find is looking for
 LIMITED = {"m3"}  # a title Find CC can't search today: the day's downloads are used up
 FIND_ORDER: list[str] = []  # the order searches were asked for (the server runs them one at a time)
@@ -159,7 +158,7 @@ def show_page() -> dict:
     eps = [e | {"season": 1, "n": n, "added": "", "title": f"{SHOW[1]} S01E0{n} - {e['title']}",
                 "wide": f"/jf/Items/{e['id']}/Images/Thumb"} for n, e in enumerate(eps, 1)]  # fmt: skip
     eps.append(episode(("e4", 2, 1, "Sprite Fright", 10)) | {"season": 2, "n": 1, "added": "", "wide": ""})
-    eps = [e | {"cc": e["id"] in SUBBED, "find": True} for e in eps]  # e1 has English subtitles (CC)
+    eps = [e | {"cc": e["id"] in SUBBED} for e in eps]  # e1 has English subtitles (CC)
     return series_card() | {"year": 2008, "score": 8.1, "genres": ["Animation"], "people": [], "backdrop": "",
                             "seasons": [{"id": "x1", "name": "Season 1", "n": 1}, {"id": "x2", "name": "Season 2", "n": 2}],
                             "next": eps[1], "episodes": eps}  # fmt: skip
@@ -181,7 +180,6 @@ def details(f: tuple) -> dict:
         # m9 stands for an On my apps title: it opens in a streaming app, not here
         "apps": [{"name": "Prime Video", "url": "/api/streaming/go?app=prime&title=Test"}] if f[0] == "m9" else [],
         "cc": f[0] in SUBBED,
-        "find": f[0] not in NOT_ENGLISH,
     }  # fmt: skip
 
 
@@ -530,8 +528,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"id": item, "state": "idle", "message": "", "label": ""})
         if p.startswith("/api/jf/subtitles/") and p.count("/") == 4:  # CC: m5 (and what Find found) has English
             item = p.split("/")[4]
-            tracks = [{"index": 2, "label": "English"}] if item in SUBBED else []
-            return self.json({"tracks": tracks, "find": item not in NOT_ENGLISH})
+            return self.json({"tracks": [{"index": 2, "label": "English"}] if item in SUBBED else []})
         if p.startswith("/api/jf/subtitles/") and p.endswith("/2"):  # one line for the whole video: on wherever it is
             return self.json({"cues": [{"start": 0, "end": 100000, "text": "Hello there"}]})
         if p.startswith("/api/jf/resume/"):

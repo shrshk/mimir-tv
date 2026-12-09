@@ -260,7 +260,6 @@ class Jf:
     def __init__(self, folder: Path):
         self.folder, self.refreshed = folder, []
         self.series_ids, self.plain_ids = {"Imdb": "tt0047708"}, {}  # a test changes what Jellyfin knows
-        self.genres: dict[str, list[str]] = {}  # mimir-tv's catalogue writes a title's language as a genre
 
     def item(self, id_):
         kinds = {
@@ -286,7 +285,6 @@ class Jf:
                 "Id": id_,
                 "Type": kind,
                 "ProviderIds": ids,
-                "Genres": self.genres.get(id_, []),
                 "Path": str(self.folder / "A Film.strm"),
                 "MediaSources": [{"Id": id_, "Path": "https://lan.example/play?p=1", "MediaStreams": streams}],
             }
@@ -560,26 +558,8 @@ def test_cc_find_routes_start_a_search_and_say_where_it_is(tmp_path):
     app.include_router(router(jf, None, "https://lan.example", finder=f))
     c = TestClient(app)
     assert c.get(f"/api/jf/subtitles/{FILM}/find").json()["state"] == "idle"
-    assert c.get(f"/api/jf/subtitles/{FILM}").json()["find"] is True  # the app shows Find CC for it
     assert c.post(f"/api/jf/subtitles/{FILM}/find").json()["state"] == "done"
     assert c.get(f"/api/jf/subtitles/{FILM}/find").json()["label"] == "English"
-
-
-def test_find_cc_is_for_english_language_titles_only_for_now(tmp_path):
-    f, jf, _, search = finder(tmp_path, [srt(LINES)], Search([srt(LINES)]))
-    asked = []
-    tmdb = {"603": "en", "77": "ko"}
-    f.tmdb_language = lambda kind, tmdb_id: asked.append((kind, tmdb_id)) or tmdb.get(tmdb_id, "")
-    jf.genres[FILM] = ["Drama", "Telugu"]  # the catalogue's language: never asked of TMDB
-    assert not f.offered(FILM) and asked == []
-    assert f.start(FILM)["message"] == S.ENGLISH_ONLY and search.asked == []  # not searched
-    jf.series_ids = {"Imdb": "tt0047708", "Tmdb": "77"}  # an episode: its show's language, from TMDB
-    assert not f.offered(SHOW_EP) and asked == [("tv", "77")]
-    jf.plain_ids = {"Tmdb": "603"}
-    assert f.offered(PLAIN) and asked[-1] == ("movie", "603")  # English
-    # A dub is in the dub's language, whatever TMDB says of the film; nothing known: offered.
-    assert S.title_language({"Genres": ["Hindi dubbed"], "ProviderIds": {"Tmdb": "603"}}, f.tmdb_language) == "hi"
-    assert S.title_language({"Genres": ["Drama"]}, f.tmdb_language) == ""
 
 
 def test_find_cc_follows_the_houses_sources(tmp_path):

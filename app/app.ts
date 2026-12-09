@@ -24,7 +24,7 @@ type Raw = {
   id: string; title: string; sub?: string; thumb?: string; type?: string; progress?: number; live?: boolean;
   played?: boolean; show?: string; desc?: string; minutes?: number; wide?: string; poster?: string;
 };
-type RawEpisode = Raw & { season: number; n: number; cc?: boolean; find?: boolean };
+type RawEpisode = Raw & { season: number; n: number; cc?: boolean };
 // A CC search's state (subtitles.Finder.status); progress 0 to 100 (an older server sends none).
 type RawFind = { id: string; state: string; message: string; label: string; progress?: number };
 const withProgress = (f: RawFind) => ({ ...f, progress: f.progress ?? 0 });
@@ -340,7 +340,7 @@ const sources: Sources = {
   loadTitle: async ([base, id]) => {
     const t = await get<Raw & { desc?: string; year?: number | string; minutes?: number; score?: number | string;
       genres?: string[]; more?: Raw[]; show_title?: string; people?: { id: string; name: string; role: string; as: string; thumb: string }[];
-      apps?: { name: string; url: string }[]; cc?: boolean; find?: boolean }>(
+      apps?: { name: string; url: string }[]; cc?: boolean }>(
       base, `/api/jf/title?id=${encodeURIComponent(id)}`);
     return {
       id: t.id,
@@ -362,7 +362,6 @@ const sources: Sources = {
       // An On my apps title opens in its streaming app (jf_routes.on_apps): the phone's link there.
       apps: (t.apps ?? []).map((a) => ({ name: a.name, url: at(base, a.url) })),
       cc: t.cc ?? false,
-      find: t.find ?? true,  // an older server offers Find CC everywhere
     };
   },
   // Suggestions as you type, as the web page's: matching recent searches, each source's own index, then titles from
@@ -553,10 +552,6 @@ const sources: Sources = {
   // CC (jf_routes.subtitle_tracks): the title's subtitle choices, and one choice's lines with their times.
   loadSubtitles: async ([base, id]) =>
     (await get<{ tracks: { index: number; label: string }[] }>(base, `/api/jf/subtitles/${encodeURIComponent(id)}`)).tracks,
-  // Whether Find CC is for this title (English-language titles only, for now); an older server: yes.
-  loadFindable: async ([base, id]) => ({
-    ok: (await get<{ find?: boolean }>(base, `/api/jf/subtitles/${encodeURIComponent(id)}`)).find ?? true,
-  }),
   // CC's Find (subtitles.py): start a search, and ask where it is.
   findSubtitles: async ([base, id]) => {
     const r = await fetch(`${base}/api/jf/subtitles/${encodeURIComponent(id)}/find`, signed({ method: 'POST' }));
@@ -591,7 +586,6 @@ const sources: Sources = {
       desc: e.desc ?? '',
       still: at(base, e.wide ?? ''),
       cc: e.cc ?? false,
-      find: e.find ?? true,
     }));
     const next = m.next ? episodes.find((e) => e.id === m.next!.id) : undefined;
     const numbers = [...new Set(episodes.map((e) => e.season))].sort((a, b) => a - b);

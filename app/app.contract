@@ -109,8 +109,6 @@ shape Title
   people: Person[]
   apps: AppLink[]
   cc: bool
-  // Whether Find CC is for it: English subtitles for English-language titles only, for now (subtitles.Finder.offered).
-  find: bool
 
 shape Episode
   id: string
@@ -123,7 +121,6 @@ shape Episode
   desc: string
   still: string
   cc: bool
-  find: bool
 
 shape Season
   n: number
@@ -486,8 +483,6 @@ component App
   derive playing = top(nav).name == "sourcePlayer" ? sourced : stream
   // CC is picked by name and kept: on for the next episode and the next film, as long as they have it.
   resource ccTracks = loadSubtitles(base, playing.id) when base != "" and playing.id != "" and isPlayer(top(nav).name) as shape SubTrack[] else empty()
-  // Find CC is for English-language titles only, for now: the server says which (ok).
-  resource ccFindable = loadFindable(base, playing.id) when base != "" and playing.id != "" and isPlayer(top(nav).name) as shape Reply else empty()
   // The iPhone's player shows a title's subtitles itself, in full screen and in its own subtitles menu, when they are
   // inside the stream: mimir-tv asks for them there (subs=1), and draws no second set over it (user, 2026-12-08).
   // When Find CC adds some mid-play, the stream starts again with them, where it was (ccReload, reloadAt).
@@ -515,7 +510,7 @@ component App
   derive findsActive = finds.filter(x => x.state == "searching" or x.state == "syncing" or x.state == "queued").length > 0
   // The TV's player in the web shell: no header, and remote.js draws the time bar.
   derive tvBar = tv and device.platform != "tvos"
-  derive canFind = ccTracks.length == 0 and not friend and playing.id != "" and not failed(ccTracks) and ccFindable.ok
+  derive canFind = ccTracks.length == 0 and not friend and playing.id != "" and not failed(ccTracks)
   resource upNext = loadNext(base, playing.id) when isPlayer(top(nav).name) and playing.id != "" as shape NextUp else empty()
   derive nextIn = max(0, 10 - floor((now - endedAt) / 1000))
   task nextTimer when finished
@@ -1541,7 +1536,7 @@ component App
                                         text `${ep.n}. ${ep.title}` font="-exact-headline" line-clamp=1
                                         text ([ep.minutes > 0 ? `${ep.minutes} min` : "", ep.played ? "Watched" : ""].filter(x => x != "").join(" · "))
                                           font="-exact-subheadline" color="-exact-secondary-label" testId=`ep-state-${ep.id}`
-                                    if not friend and series.id == e.params.id and (ep.cc or ep.find)
+                                    if not friend and series.id == e.params.id
                                       CcChip(cc=ep.cc, state=finds.filter(x => x.id == ep.id).map(x => x.state).join(""),
                                         progress=sum(finds.filter(x => x.id == ep.id).map(x => x.progress)),
                                         press=findFor(ep.id), testId=`ep-cc-${ep.id}`, small=false)
@@ -1603,7 +1598,7 @@ component App
                                           font="-exact-caption1" color="-exact-secondary-label" testId=`ep-state-${ep.id}`
                                         if ep.desc != ""
                                           text ep.desc font="-exact-footnote" color="-exact-secondary-label" line-clamp=2
-                                  if not friend and series.id == e.params.id and (ep.cc or ep.find)
+                                  if not friend and series.id == e.params.id
                                     CcChip(cc=ep.cc, state=finds.filter(x => x.id == ep.id).map(x => x.state).join(""),
                                       progress=sum(finds.filter(x => x.id == ep.id).map(x => x.progress)),
                                       press=findFor(ep.id), testId=`ep-cc-${ep.id}`, small=true)
@@ -1865,7 +1860,7 @@ component App
                               if page.progress > 0 and not page.played
                                 button press=forget(page.id) buttonStyle="bordered" testId="forget"
                                   text "Remove from Continue Watching"
-                              if not friend and page.apps.length == 0 and page.id == e.params.id and (page.cc or page.find)
+                              if not friend and page.apps.length == 0 and page.id == e.params.id
                                 CcChip(cc=page.cc, state=finds.filter(x => x.id == page.id).map(x => x.state).join(""),
                                   progress=sum(finds.filter(x => x.id == page.id).map(x => x.progress)),
                                   press=findFor(page.id), testId="title-cc", small=false)
@@ -1919,7 +1914,7 @@ component App
                                   image "symbol:heart" testId="list-off"
                                 text (pageListed ? "In My list" : "My list")
                               GoogleLink(href=page.google, testId="google")
-                              if not friend and page.apps.length == 0 and page.id == e.params.id and (page.cc or page.find)
+                              if not friend and page.apps.length == 0 and page.id == e.params.id
                                 CcChip(cc=page.cc, state=finds.filter(x => x.id == page.id).map(x => x.state).join(""),
                                   progress=sum(finds.filter(x => x.id == page.id).map(x => x.progress)),
                                   press=findFor(page.id), testId="title-cc", small=false)

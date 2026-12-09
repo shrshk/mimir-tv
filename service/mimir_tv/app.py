@@ -493,8 +493,6 @@ def main() -> None:
         lambda item: sound_of(item, lambda link: provider_link(link, port)),
         opensubtitles=subs_account.client,
         choices=lambda: settings.load(config),
-        # TMDB's original language, for a title the catalogue wrote none for (streaming is made just below)
-        tmdb_language=lambda kind, tmdb_id: streaming.original_language(kind, tmdb_id) if streaming else "",
     )
     # My list: the Jellyfin favourites, newest first (when each went on it is kept here).
     routers = [

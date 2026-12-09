@@ -636,8 +636,7 @@ def router(
             more = [card(x) for x in jf.similar(id) if x.get("Type") in PLAYABLE | {"Series"}]
         except JellyfinError:
             more = []
-        cc = {"cc": bool(subtitle_tracks(i)), "find": findable(id)}
-        return details_of(i) | {"more": more, "apps": on_apps(i)} | cc
+        return details_of(i) | {"more": more, "apps": on_apps(i), "cc": bool(subtitle_tracks(i))}
 
     @api.get("/api/jf/show/{id}")
     def show_page(id: str = Path(pattern=ID)):
@@ -660,15 +659,13 @@ def router(
                 ),
                 raw[0],
             )
-        find = findable(id)  # the show's language decides for every episode
         episodes = [
             card(e)
             | {
                 "season": e.get("ParentIndexNumber") or 0,
                 "n": e.get("IndexNumber") or 0,
                 "added": e.get("DateCreated") or "",
-                "cc": bool(subtitle_tracks(e)),  # CC can show it already; else Find CC beside it, when it is for it
-                "find": find,
+                "cc": bool(subtitle_tracks(e)),  # CC can show it already; else Find CC beside it
             }
             for e in raw
         ]
@@ -676,10 +673,6 @@ def router(
             {"id": x["Id"], "name": x.get("Name", ""), "n": x.get("IndexNumber") or 0} for x in guard(jf.seasons, id)
         ]
         return details_of(i) | {"seasons": seasons, "next": card(nxt) if nxt else None, "episodes": episodes}
-
-    def findable(item_id: str) -> bool:
-        """Whether Find CC is for this title: English subtitles for English-language titles only, for now."""
-        return bool(finder) and finder.offered(item_id)
 
     def details_of(i: dict) -> dict:
         """A title's details for its page: facts, genres, cast and crew (each opening their page), its backdrop."""
@@ -873,10 +866,9 @@ def router(
 
     @api.get("/api/jf/subtitles/{id}")
     def subtitles(id: str = Path(pattern=ID)):
-        """The title's CC choices (subtitle_tracks), and whether Find CC is for it (English-language titles only, for
-        now; never for a friend)."""
+        """The title's CC choices (subtitle_tracks)."""
         mine(id)
-        return {"tracks": subtitle_tracks(guard(jf.item, id)), "find": findable(id)}
+        return {"tracks": subtitle_tracks(guard(jf.item, id))}
 
     @api.post("/api/jf/subtitles/{id}/find")
     def find_subtitles(id: str = Path(pattern=ID)):

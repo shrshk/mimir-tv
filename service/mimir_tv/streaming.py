@@ -195,15 +195,6 @@ class Streaming:
             self.db.execute("INSERT OR REPLACE INTO tmdb VALUES (?, ?, ?)", (k, time.time(), r.text))
         return r.json()
 
-    def original_language(self, kind: str, tmdb_id: str) -> str:
-        """A movie's or a show's (kind: "movie" or "tv") original language as TMDB's code, "" when unknown."""
-        if not self.ready or not tmdb_id.isdigit() or kind not in ("movie", "tv"):
-            return ""
-        try:
-            return self._get(f"/{kind}/{tmdb_id}").get("original_language") or ""
-        except StreamingError:
-            return ""
-
     def runtime(self, tmdb_id: str) -> int:
         """A movie's length in minutes from TMDB (0 when unknown): Jellyfin learns a .strm title's only by playing it."""
         if not self.ready or not tmdb_id.isdigit():
