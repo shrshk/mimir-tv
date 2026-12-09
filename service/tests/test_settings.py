@@ -51,7 +51,8 @@ def test_older_language_settings_load_under_todays_names_and_leave_the_file_on_t
 
 
 def test_a_retired_setting_still_starts_and_leaves_the_file_on_the_next_save(tmp_path):
-    (tmp_path / "settings.json").write_text(json.dumps({"cast_door": "", "cast_door_port": 8731, "port": 9000}))
+    old = {"cast_door": "", "cast_door_port": 8731, "onapps_languages": False, "recs_languages": ["te"], "port": 9000}
+    (tmp_path / "settings.json").write_text(json.dumps(old))  # the last two: Your languages (library_languages) now
     assert settings.load(tmp_path)["port"] == 9000 and "cast_door" not in settings.load(tmp_path)
     settings.save({"mirror_episodes": 5}, tmp_path)
     assert json.loads((tmp_path / "settings.json").read_text()) == {"port": 9000, "mirror_episodes": 5}

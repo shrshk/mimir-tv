@@ -190,7 +190,7 @@ SETTINGS = [
         [],
         LANGUAGES,
         "house",
-        "The house's languages as the catalogue names them, in order (e.g. Telugu, Hindi, English; empty: every language). They keep the whole catalogue to those languages, order Wholphin's home rows and the collections, pick Live TV's channel groups, and (with onapps_languages) keep On my apps to titles first made in them.",
+        "The house's languages as the catalogue names them, in order (e.g. Telugu, Hindi, English; empty: every language). One list for everything: it keeps a provider's catalogue and the whole catalogue in Jellyfin to them, keeps On my apps and recommendations to titles first made in them, orders Wholphin's home rows and the collections, and picks Live TV's channel groups. Set in setup or Settings; a change runs the jobs that read it at once.",
     ),
     # What's in Jellyfin
     Setting(
@@ -232,7 +232,6 @@ SETTINGS = [
     ),
     Setting("onapps", True, INTO, "house", "On my apps: each streaming app's most popular titles in Jellyfin."),
     Setting("onapps_per_app", 3000, INTO, "house", "On my apps: titles per app."),
-    Setting("onapps_languages", True, INTO, "house", "On my apps: only titles first made in the house's languages."),
     Setting(
         "onapps_keep_days",
         14,
@@ -298,13 +297,6 @@ SETTINGS = [
         RECS,
         "house",
         "Recommendations everywhere (the page and an assistant) leave out these genres.",
-    ),
-    Setting(
-        "recs_languages",
-        [],
-        RECS,
-        "house",
-        "Recommendations keep only these original languages (codes like te, hi, en; empty: every language).",
     ),
 ]
 DEFAULTS = {s.key: s.default for s in SETTINGS}
@@ -381,7 +373,7 @@ def tv_apk_path() -> Path:
 
 # Settings that no longer do anything, dropped on load so a house's older settings.json still starts: cast_door and
 # cast_door_port (the friends' cast door for Chromecasts without Tailscale, removed 2026-12-09).
-RETIRED = {"cast_door", "cast_door_port"}
+RETIRED = {"cast_door", "cast_door_port", "onapps_languages", "recs_languages"}  # the last two: library_languages
 
 
 def upgrade(found: dict) -> dict:
@@ -422,7 +414,7 @@ def load(config: Path | None = None) -> dict:
 def recs_rules(config: Path | None = None) -> dict:
     """The house's recommendation rules, read fresh (a change in Settings applies at once)."""
     cfg = load(config)
-    return {"avoid_genres": cfg["recs_avoid_genres"], "languages": cfg["recs_languages"]}
+    return {"avoid_genres": cfg["recs_avoid_genres"], "languages": cfg["library_languages"]}
 
 
 def default_tv(cfg: dict) -> str:

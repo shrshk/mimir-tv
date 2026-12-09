@@ -30,6 +30,32 @@ LANGUAGES = {
     "ja": "Japanese",
     "es": "Spanish",
 }
+# The house's languages are names (Settings: library_languages); TMDB filters by code.
+CODES = {name.lower(): code for code, name in LANGUAGES.items() if code != "any"} | {
+    "bangla": "bn",
+    "gujarati": "gu",
+    "punjabi": "pa",
+    "odia": "or",
+    "urdu": "ur",
+    "german": "de",
+    "french": "fr",
+    "italian": "it",
+    "portuguese": "pt",
+    "chinese": "zh",
+    "mandarin": "zh",
+    "cantonese": "cn",
+    "arabic": "ar",
+    "russian": "ru",
+    "turkish": "tr",
+    "thai": "th",
+}
+
+
+def codes(names: list[str]) -> list[str]:
+    """TMDB codes for the names it knows, any case (a name without one is left out of the filter)."""
+    return list(dict.fromkeys(CODES[n.strip().lower()] for n in names if n.strip().lower() in CODES))
+
+
 LOOKUPS = 24  # results whose apps are looked up (to say where each plays); the rest are rarely needed
 
 # A category: how TMDB sorts, how recent, the rating window and the vote floor (English-and-other, Indian).
@@ -100,13 +126,14 @@ class Recs:
         return {g["id"]: g["name"] for g in found}
 
     def allowed(self, h: dict) -> bool:
-        """The house's rules, on a TMDB result: no avoided genre, and one of the kept languages."""
+        """The house's rules, on a TMDB result: no avoided genre, and one of the house's languages (by name: those
+        TMDB has a code for; none: every language)."""
         rules = self.rules()
         avoid = {g.lower() for g in rules.get("avoid_genres") or []}
         names = self.genre_names(h["media_type"])
         if avoid & {names.get(g, "").lower() for g in h.get("genre_ids") or []}:
             return False
-        keep = rules.get("languages") or []
+        keep = codes(rules.get("languages") or [])
         return not keep or (h.get("original_language") or "") in keep
 
     def finish(

@@ -119,7 +119,9 @@ def tool(c, name, **args):
 
 
 def test_an_assistant_reads_the_taste_and_ranks_the_pool(tmp_path):
-    c = setup(tmp_path, rules={"avoid_genres": ["horror"], "languages": ["te", "de", "en"]})
+    c = setup(
+        tmp_path, rules={"avoid_genres": ["horror"], "languages": ["Telugu", "german", "English"]}
+    )  # the house's names
 
     taste = tool(c, "taste")
     # RRR's genres weigh 3 (watched, and a favourite); Dark's 1.6 (a show, three episodes)

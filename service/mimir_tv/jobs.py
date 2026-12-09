@@ -179,7 +179,7 @@ def on_my_apps(jobs: Jobs, streaming, jf: Jellyfin, media_root: Path, base: str,
             run.summary = "no TMDB token (Settings)"
             return run.summary
         root = media_root / "apps"
-        langs = onapps.codes(cfg["library_languages"]) if cfg["onapps_languages"] else []
+        langs = onapps.codes(cfg["library_languages"])
         done = onapps.fill(
             streaming,
             root,
@@ -221,7 +221,7 @@ def provider_jobs(jobs: Jobs, catalogs: Catalogs) -> list[tuple[str, Job]]:
 class LanguageReruns:
     """When the house's languages change, the jobs that read them run again at once, one after another, in a
     thread: each provider's own that read them (Job.languages: its catalogue, say), then the whole catalogue into
-    Jellyfin, then On my apps when it keeps to the languages. A change while they run makes them run once more."""
+    Jellyfin, then On my apps (it keeps to them too). A change while they run makes them run once more."""
 
     def __init__(self, jobs: Jobs, catalogs: Catalogs):
         self.jobs, self.catalogs = jobs, catalogs
@@ -235,7 +235,7 @@ class LanguageReruns:
             for name, job in provider_jobs(self.jobs, self.catalogs)
             if job.languages
         ]
-        core = [WHOLE_CATALOGUE] + ([ON_MY_APPS] if cfg["onapps"] and cfg["onapps_languages"] else [])
+        core = [WHOLE_CATALOGUE] + ([ON_MY_APPS] if cfg["onapps"] else [])
         out = own + [(n, self.jobs.actions[n]) for n in core if n in self.jobs.actions]
         return [(n, run) for n, run in out if not self.jobs.paused(n)]
 

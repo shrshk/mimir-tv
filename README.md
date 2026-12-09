@@ -119,12 +119,12 @@ in Wholphin does not need it.
 | `providers` | (none) | Providers (IPTV, or a plugin's kind), added on the Settings page; their logins live in the vault, never here |
 | `backup_dir` | (off) | The folder for the nightly backup (3:30): mimir-tv's and Jellyfin's settings, lists and watch history |
 | `jellyfin_data` | `~/Library/Application Support/jellyfin` | Where this Mac's Jellyfin keeps its data (for the backup) |
-| `library_languages` | (all) | The house's languages, in order (e.g. `["Telugu", "Hindi", "English"]`): what goes into Jellyfin, Wholphin's rows and collections, Live TV's channel groups. Settings → **Into Jellyfin** sets this and the rest of this block, with a preview |
+| `library_languages` | (all) | The house's languages, in order (e.g. `["Telugu", "Hindi", "English"]`), one list for everything: what goes into Jellyfin, a provider's catalogue (its languages follow this), On my apps, recommendations, Wholphin's rows and collections, Live TV's channel groups. Set in setup or Settings; a change runs the jobs that read it at once. Settings → **Into Jellyfin** sets this and the rest of this block, with a preview |
 | `mirror_per_category`, `mirror_movies_per_category`, `mirror_episodes` | `0` (all), as shows, `10` | The whole catalogue in Jellyfin (a provider's `"mirror": true`): the newest N shows per category, the newest N movies per category (movies are cheap: set 0 for all of them), each show's latest episodes; titles outside go to the Trash unless added by hand, watched or favourited |
-| `onapps`, `onapps_per_app`, `onapps_languages` | on, `3000`, on | On my apps (your streaming apps' popular titles from TMDB) in Jellyfin: on or off, titles per app, only titles first made in your languages |
+| `onapps`, `onapps_per_app` | on, `3000` | On my apps (your streaming apps' popular titles from TMDB) in Jellyfin: on or off, titles per app (only titles first made in your languages) |
 | `wholphin_rows`, `wholphin_channels` | on, (none) | Wholphin's home rows on the TV (when languages are set), and a row per TV channel named here |
 | `live_groups` | `["Sports"]` | Live TV's channel groups besides the languages (a provider's groups by genre name no language), so sports stay in Jellyfin's Live TV |
-| `recs_avoid_genres`, `recs_languages` | (none) | Recommendations leave out these genres and keep only these original languages (`te`, `hi`, `en` …) |
+| `recs_avoid_genres` | (none) | Recommendations leave out these genres (and keep to your languages) |
 
 Secrets never go in settings.json: providers' logins are in the vault; the Jellyfin API key, TMDB token and ADB key
 are files readable by you only.

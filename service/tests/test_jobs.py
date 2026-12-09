@@ -85,6 +85,6 @@ def test_a_change_of_languages_runs_the_jobs_that_read_them_one_after_another(tm
     assert done(4) == ["index", "iptv", "whole", "apps"]  # the provider's first: the catalogue reads them
     assert "on-my-apps" in [j["name"] for j in jobs.report()]
     ran.clear()
-    settings.save({"onapps_languages": False}, tmp_path)  # On my apps then takes every language
+    settings.save({"onapps": False}, tmp_path)  # On my apps off
     jobs.pause(app_jobs.WHOLE_CATALOGUE, True)  # paused stays paused
     assert reruns.start() == ["tv1-index", "tv1-iptv"] and done(2) == ["index", "iptv"]

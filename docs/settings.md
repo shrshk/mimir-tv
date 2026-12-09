@@ -7,7 +7,7 @@ MIMIR_TV_<NAME> in the environment overrides the file.
 
 | Setting | Default | Who | What it does |
 |---|---|---|---|
-| `library_languages` | `[]` | house | The house's languages as the catalogue names them, in order (e.g. Telugu, Hindi, English; empty: every language). They keep the whole catalogue to those languages, order Wholphin's home rows and the collections, pick Live TV's channel groups, and (with onapps_languages) keep On my apps to titles first made in them. |
+| `library_languages` | `[]` | house | The house's languages as the catalogue names them, in order (e.g. Telugu, Hindi, English; empty: every language). One list for everything: it keeps a provider's catalogue and the whole catalogue in Jellyfin to them, keeps On my apps and recommendations to titles first made in them, orders Wholphin's home rows and the collections, and picks Live TV's channel groups. Set in setup or Settings; a change runs the jobs that read it at once. |
 | `live_groups` | `["Sports"]` | house | Live TV's channel groups beyond the languages (a provider's groups by genre, such as sports, name no language). |
 
 ## What's in Jellyfin
@@ -22,7 +22,6 @@ MIMIR_TV_<NAME> in the environment overrides the file.
 | `mirror_posters_per_run` | `1200` | advanced | Posters downloaded each run, about 20 a minute (the first pass over ~30,000 titles takes a day). |
 | `onapps` | `true` | house | On my apps: each streaming app's most popular titles in Jellyfin. |
 | `onapps_per_app` | `3000` | house | On my apps: titles per app. |
-| `onapps_languages` | `true` | house | On my apps: only titles first made in the house's languages. |
 | `onapps_keep_days` | `14` | house | On my apps: how long a title stays after it leaves an app's popular list. |
 | `wholphin_rows` | `true` | house | Wholphin's home rows, written to the user's Jellyfin profile when library_languages is set. |
 | `wholphin_channels` | `[]` | house | A Wholphin home row per TV channel named here (studios). |
@@ -49,7 +48,6 @@ MIMIR_TV_<NAME> in the environment overrides the file.
 | Setting | Default | Who | What it does |
 |---|---|---|---|
 | `recs_avoid_genres` | `[]` | house | Recommendations everywhere (the page and an assistant) leave out these genres. |
-| `recs_languages` | `[]` | house | Recommendations keep only these original languages (codes like te, hi, en; empty: every language). |
 
 ## TVs and phones
 

@@ -39,7 +39,6 @@ from mimir_tv.catalog import Catalogs
 from mimir_tv.hls import from_tailnet
 from mimir_tv.jellyfin import Jellyfin, JellyfinError
 from mimir_tv.prereqs import from_this_mac
-from mimir_tv.recs import LANGUAGES
 from mimir_tv.setup import SignInRefused, jellyfin_first_run, jellyfin_key, save_secret
 from mimir_tv.streaming import APPS, pick
 from mimir_tv.tv import Tv, TvError
@@ -140,7 +139,6 @@ def lan_address() -> str:
 
 class RecsRules(BaseModel):
     avoid_genres: list[str] = Field([], max_length=40)
-    languages: list[str] = Field([], max_length=20)
 
 
 class BackupDir(BaseModel):
@@ -467,7 +465,7 @@ def router(
             "backups_error": why,  # a drive that does not answer: said here, never waited on
             "phone_app": cfg["phone_app"],
             "recs_avoid_genres": cfg["recs_avoid_genres"],
-            "recs_languages": cfg["recs_languages"],
+            "library_languages": cfg["library_languages"],
         }
 
     @change.get("/api/settings/checks")  # probes the TV, Kodi and TMDB: not for any Wi-Fi device
@@ -509,12 +507,10 @@ def router(
 
     @change.put("/api/settings/recs")
     def set_recs(body: RecsRules):
-        """Applies at once: recommendations read the rules on every ask."""
-        unknown = set(body.languages) - set(LANGUAGES) - {"any"}
-        if unknown:
-            raise HTTPException(422, f"unknown languages: {', '.join(sorted(unknown))}")
+        """Applies at once: recommendations read the rules on every ask. Their languages are the house's own (Your
+        languages), set with the rest of Into Jellyfin."""
         genres = sorted({g.strip().lower() for g in body.avoid_genres if g.strip()})
-        settings.save({"recs_avoid_genres": genres, "recs_languages": sorted(set(body.languages) - {"any"})}, config)
+        settings.save({"recs_avoid_genres": genres}, config)
         return {"restart_needed": pending["restart"]}
 
     # Off-site: the backup folder to the Mac's shared off-site storage (jobkit.offsite: set up once per Mac, an
