@@ -24,7 +24,10 @@ type Raw = {
   id: string; title: string; sub?: string; thumb?: string; type?: string; progress?: number; live?: boolean;
   played?: boolean; show?: string; desc?: string; minutes?: number; wide?: string; poster?: string;
 };
-type RawEpisode = Raw & { season: number; n: number };
+type RawEpisode = Raw & { season: number; n: number; cc?: boolean };
+// A CC search's state (subtitles.Finder.status); progress 0 to 100 (an older server sends none).
+type RawFind = { id: string; state: string; message: string; label: string; progress?: number };
+const withProgress = (f: RawFind) => ({ ...f, progress: f.progress ?? 0 });
 // A stream source's item (catalog_routes.item): a folder (a section, a show, a season) or a video.
 type RawSource = { p: string; title: string; sub?: string; thumb?: string; kind: string; node?: string; url?: string; jf_id?: string };
 type Programme = { title: string; start: string; end: string; on_now: boolean; progress: number };
@@ -329,7 +332,7 @@ const sources: Sources = {
   loadTitle: async ([base, id]) => {
     const t = await get<Raw & { desc?: string; year?: number | string; minutes?: number; score?: number | string;
       genres?: string[]; more?: Raw[]; show_title?: string; people?: { id: string; name: string; role: string; as: string; thumb: string }[];
-      apps?: { name: string; url: string }[] }>(
+      apps?: { name: string; url: string }[]; cc?: boolean }>(
       base, `/api/jf/title?id=${encodeURIComponent(id)}`);
     return {
       id: t.id,
@@ -350,6 +353,7 @@ const sources: Sources = {
       people: (t.people ?? []).map((p) => ({ id: p.id, name: p.name, small: p.as || p.role, thumb: at(base, p.thumb) })),
       // An On my apps title opens in its streaming app (jf_routes.on_apps): the phone's link there.
       apps: (t.apps ?? []).map((a) => ({ name: a.name, url: at(base, a.url) })),
+      cc: t.cc ?? false,
     };
   },
   // Suggestions as you type, as the web page's: matching recent searches, each source's own index, then titles from
@@ -544,10 +548,13 @@ const sources: Sources = {
   findSubtitles: async ([base, id]) => {
     const r = await fetch(`${base}/api/jf/subtitles/${encodeURIComponent(id)}/find`, signed({ method: 'POST' }));
     if (!r.ok) throw new Error(`mimir-tv answered ${r.status}`);
-    return (await r.json()) as { id: string; state: string; message: string; label: string };
+    return withProgress((await r.json()) as RawFind);
   },
+  // Every search since mimir-tv started (a title's and a show's page show each one's state); tick: ask again.
+  loadFinds: async ([base, tick]) =>
+    (await get<RawFind[]>(base, `/api/jf/subtitles/finds?t=${tick}`)).map(withProgress),
   checkSubtitles: async ([base, id]) =>
-    get<{ id: string; state: string; message: string; label: string }>(base, `/api/jf/subtitles/${encodeURIComponent(id)}/find`),
+    withProgress(await get<RawFind>(base, `/api/jf/subtitles/${encodeURIComponent(id)}/find`)),
   loadCues: async ([base, id, index]) =>
     (await get<{ cues: { start: number; end: number; text: string }[] }>(
       base, `/api/jf/subtitles/${encodeURIComponent(id)}/${encodeURIComponent(index)}`)).cues,
@@ -570,6 +577,7 @@ const sources: Sources = {
       played: e.played ?? false,
       desc: e.desc ?? '',
       still: at(base, e.wide ?? ''),
+      cc: e.cc ?? false,
     }));
     const next = m.next ? episodes.find((e) => e.id === m.next!.id) : undefined;
     const numbers = [...new Set(episodes.map((e) => e.season))].sort((a, b) => a - b);

@@ -109,9 +109,12 @@ def on_apps(title: str, year: int, why: str = "") -> dict:
 
 FORGOTTEN: set[str] = set()  # off Continue watching
 DISMISSED: set[str] = set()  # alerts cleared on the Alerts page
-SUBBED = {"m5"}  # titles with English subtitles (CC)
+SUBBED = {"m5", "e1"}  # titles with English subtitles (CC)
 FINDING: set[str] = set()  # titles CC's Find is looking for
 LIMITED = {"m3"}  # a title Find CC can't search today: the day's downloads are used up
+FIND_ORDER: list[str] = []  # the order searches were asked for (the server runs them one at a time)
+DONE: list[str] = []  # found during this test
+POLLED = ["0"]  # the last poll seen (the app's findsTick): a search finishes only on a new one
 LIMIT_NOTE = "Today's subtitle downloads are used up. Find CC works again at 6:00 PM."
 SUGGEST = ["Charade (1963)", "Charlie Chaplin shorts", "Metropolis (1927)"]  # TMDB's titles, as /api/streaming/suggest
 
@@ -155,6 +158,7 @@ def show_page() -> dict:
     eps = [e | {"season": 1, "n": n, "added": "", "title": f"{SHOW[1]} S01E0{n} - {e['title']}",
                 "wide": f"/jf/Items/{e['id']}/Images/Thumb"} for n, e in enumerate(eps, 1)]  # fmt: skip
     eps.append(episode(("e4", 2, 1, "Sprite Fright", 10)) | {"season": 2, "n": 1, "added": "", "wide": ""})
+    eps = [e | {"cc": e["id"] in SUBBED} for e in eps]  # e1 has English subtitles (CC)
     return series_card() | {"year": 2008, "score": 8.1, "genres": ["Animation"], "people": [], "backdrop": "",
                             "seasons": [{"id": "x1", "name": "Season 1", "n": 1}, {"id": "x2", "name": "Season 2", "n": 2}],
                             "next": eps[1], "episodes": eps}  # fmt: skip
@@ -175,6 +179,7 @@ def details(f: tuple) -> dict:
         "more": [film(x) for x in FILMS if x is not f and set(x[4]) & set(f[4])][:6],
         # m9 stands for an On my apps title: it opens in a streaming app, not here
         "apps": [{"name": "Prime Video", "url": "/api/streaming/go?app=prime&title=Test"}] if f[0] == "m9" else [],
+        "cc": f[0] in SUBBED,
     }  # fmt: skip
 
 
@@ -490,6 +495,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(details(f)) if f else self.send(404, b"{}", "application/json")
         if p == f"/api/jf/show/{SHOW[0]}":
             return self.json(show_page())
+        if p == "/api/jf/subtitles/finds":  # each new poll (t) finishes the oldest search; the next runs, the rest wait
+            t = parse_qs(urlsplit(self.path).query).get("t", ["0"])[0]
+            line = [i for i in FIND_ORDER if i in FINDING]
+            if line and t != POLLED[0]:
+                FINDING.discard(line[0])
+                SUBBED.add(line[0])
+                DONE.append(line[0])
+                line = line[1:]
+            POLLED[0] = t
+            state = lambda n: "searching" if n == 0 else "queued"  # noqa: E731
+            return self.json([{"id": i, "state": "done", "message": "English subtitles added.", "label": "English", "progress": 100} for i in DONE]
+                             + [{"id": i, "state": state(n), "message": "", "label": "", "progress": 40 if n == 0 else 0} for n, i in enumerate(line)])  # fmt: skip
         if p.startswith("/api/jf/subtitles/") and p.endswith("/find"):  # CC's Find: done at the first check
             item = p.split("/")[4]
             if item in FINDING:
@@ -554,7 +571,10 @@ class Handler(BaseHTTPRequestHandler):
             if item in LIMITED:
                 return self.json({"id": item, "state": "limit", "message": LIMIT_NOTE, "label": ""})
             FINDING.add(item)
-            return self.json({"id": item, "state": "searching", "message": "Looking for English subtitles…", "label": ""})
+            FIND_ORDER.append(item)
+            if len(FINDING) > 1:
+                return self.json({"id": item, "state": "queued", "message": "Waiting for another title's subtitles…", "label": ""})
+            return self.json({"id": item, "state": "searching", "message": "Looking for English subtitles…", "label": "", "progress": 40})
         if self.path == "/api/alerts/dismiss":
             DISMISSED.update(json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")["ids"])
             return self.send(204, b"", "application/json")

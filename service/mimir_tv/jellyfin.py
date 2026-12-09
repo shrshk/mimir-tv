@@ -37,6 +37,15 @@ class Jellyfin:
             timeout=30,
             transport=transport,
         )
+        # Video bytes, HLS playlists and images (raw) have their own connections: a player that walks away from a
+        # stream can never leave the API calls waiting for one (2026-12-08: every request hung behind the iPhone's
+        # HLS). A connection that is not free in 10 s is an error, not a wait.
+        self.streams = httpx.Client(
+            base_url=url,
+            headers=self.http.headers,
+            timeout=httpx.Timeout(30, pool=10),
+            transport=transport,
+        )
         self._user = ""
         self._views: dict[str, tuple[float, set[str]]] = {}  # a friend's libraries, for a few minutes
         self._seen: dict[tuple[str, str], tuple[float, bool]] = {}  # (friend, item) → may they, for a few minutes
@@ -351,8 +360,8 @@ class Jellyfin:
     def raw(self, path: str, params: dict, headers: dict) -> httpx.Response:
         """A streamed passthrough (video bytes, HLS playlists, images); the caller closes it."""
         try:
-            req = self.http.build_request("GET", path, params=params, headers=headers | self._as())
-            return self.http.send(req, stream=True)
+            req = self.streams.build_request("GET", path, params=params, headers=headers | self._as())
+            return self.streams.send(req, stream=True)
         except httpx.HTTPError as e:
             raise JellyfinError(f"Jellyfin not reachable: {e}") from e
 

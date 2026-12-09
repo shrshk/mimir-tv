@@ -92,8 +92,27 @@ Mac before anyone watches:
    the player's own controls (Exact's iOS video takes no button in AVKit's bar); the TV's beside remote.js's time bar,
    shown with it and on Up.
 
-**Next: set it up properly** (user, 2026-12-08). Today the key is a file the owner copies onto the Mac
-(`opensubtitles-key` in the config folder). Make it part of mimir-tv like the stream providers' logins:
+6. iPhone full screen (2026-12-08): a direct video never carries a file beside it into the iPhone's player, so
+   subtitles showed only over the small player. The phone now asks for its play link with subs=1: a title with
+   subtitles comes as Jellyfin's HLS with them inside as WebVTT (picture and sound copied, not re-encoded), and the
+   iPhone's own player shows them in full screen and in its subtitles menu. Find CC mid-play restarts the stream
+   with them at the same moment. Since 2026-12-08 the iPhone always plays HLS (copied, its playlist stating the
+   source's real bitrate, or 20 Mbit/s when unknown): it refused an MP4 played directly that the Mac played, and gave
+   up on a copy whose playlist said 256 kbit/s. A daily play check (playcheck.py, avcheck.swift) plays Next up and
+   Continue watching with Apple's player by the iPhone's link, and a title that doesn't play raises an alert; every
+   play and video request leaves one line in the log (no titles, no tokens).
+7. Find CC beside each episode on a show's page and on a title's page (user, 2026-12-08), the owner's: "CC" when it
+   has subtitles, else Find CC. Searches wait in line on the server, so several episodes can be asked for at once;
+   the page asks every 3 seconds how each goes (one call for all). A finished note in the player goes by itself.
+8. Measured (2026-12-08, one 105-minute stream film): pulling the sound 239 s, speech 1 s, sync 8 s, score under
+   0.1 s. Now pulled in 6 pieces side by side (Tools.sound; one pull again when a piece fails or the length is
+   unknown): 140 s, the same fit (0.069). 12 pieces: also 140 s, so the source's total speed is the limit.
+9. Icons, not words (user, 2026-12-08): the CC badge when a title has subtitles; the badge with a down arrow to get
+   them (a plain arrow would read as downloading the video); then finding, waiting in line, try again, or today's
+   limit. On the TV too: on a title's page, and under each episode's card (Down from it).
+
+**Set up in Settings** (user, 2026-12-08; built the same day, subtitle_account.py). Before, the key was a file the
+owner copied onto the Mac (`opensubtitles-key` in the config folder: taken into the vault once, the file to the Trash):
 1. Settings (the admin page) gets a Subtitles card: a field for the OpenSubtitles API key, with steps to make one
    (sign in on opensubtitles.com, not .org; the account's API consumers page; New consumer; copy the key; the
    "not a VIP package" notice is for people buying downloads in Bazarr or Jellyfin, not for this), and an optional
@@ -107,11 +126,13 @@ Mac before anyone watches:
    - The key refused (401/403): "OpenSubtitles didn't accept the API key. Check it in Settings.", and Settings shows it.
    - The day's downloads used up: the calm note with when they come back (built), and Settings shows how many are left.
    - OpenSubtitles down or slow: "OpenSubtitles didn't answer. Try again later.", not a stack of detail.
-4. Settings shows what CC has done: titles given subtitles, the last few searches and how each ended.
+4. Settings shows what CC has done: the last 8 searches and how each ended (kept until mimir-tv restarts).
+5. Built as above, with two changes: Test is part of Save (nothing is kept until OpenSubtitles takes it), and the
+   downloads left are what the last download said (OpenSubtitles tells a key-only account nothing until then).
 
 **Open.**
 - A stream's sound comes at the source's pace: a whole film may take minutes, and the link must stay valid that long.
-- Fetch on adding to My list (Fetch, above), so subtitles are ready before anyone presses Play.
+- Not done, by choice (user, 2026-12-08): finding subtitles on adding to My list. The button is enough.
 
 ## Profiles for friends, over Tailscale
 

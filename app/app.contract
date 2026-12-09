@@ -108,6 +108,7 @@ shape Title
   google: string
   people: Person[]
   apps: AppLink[]
+  cc: bool
 
 shape Episode
   id: string
@@ -119,6 +120,7 @@ shape Episode
   played: bool
   desc: string
   still: string
+  cc: bool
 
 shape Season
   n: number
@@ -213,6 +215,7 @@ shape SubFind
   state: string
   message: string
   label: string
+  progress: number
 
 // Whether the TV can draw yet (mimir-tv's /api/tv/overlay): "yes", "no" (its overlay app isn't on the TV), or
 // "unknown" (the TV didn't answer: the pad shows as usual).
@@ -479,19 +482,31 @@ component App
   derive playing = top(nav).name == "sourcePlayer" ? sourced : stream
   // CC is picked by name and kept: on for the next episode and the next film, as long as they have it.
   resource ccTracks = loadSubtitles(base, playing.id) when base != "" and playing.id != "" and isPlayer(top(nav).name) as shape SubTrack[] else empty()
-  // The iPhone's player shows a title's subtitles itself, with its own subtitles button: mimir-tv's CC and line there
-  // drew a second set over the small player (user, 2026-12-08). Only what Find CC added during this play (the
-  // stream started without them) is drawn here, until the title plays again.
-  state ccFound = ""
-  derive nativeCc = device.platform == "ios" and ccFound != playing.id
+  // The iPhone's player shows a title's subtitles itself, in full screen and in its own subtitles menu, when they are
+  // inside the stream: mimir-tv asks for them there (subs=1), and draws no second set over it (user, 2026-12-08).
+  // When Find CC adds some mid-play, the stream starts again with them, where it was (ccReload, reloadAt).
+  derive nativeCc = device.platform == "ios"
+  state ccReload = 0
+  state reloadAt = 0
+  derive videoUrl = nativeCc and isJfPlayer(top(nav).name) ? `${playing.url}${playing.url.includes("?") ? "&" : "?"}subs=1${ccReload > 0 ? `&r=${ccReload}` : ""}` : playing.url
   derive ccOn = not nativeCc and ccTracks.filter(k => k.label == ccLabel).length > 0
   resource cues = loadCues(base, playing.id, ccTracks.filter(k => k.label == ccLabel).map(k => k.index).join("")) when ccOn as shape Cue[] else empty()
   derive cueText = ccOn ? cues.filter(q => position >= q.start and position < q.end).map(q => q.text).join("\n") : ""
   // No subtitles: the owner can have mimir-tv find them (it takes minutes); CC turns them on once they are there.
   mutation subFind as shape SubFind refreshes ccTracks then afterFind
   derive findState = match subFind { case some(r) => r.id == playing.id ? r.state : "", case none => "" }
-  derive findLine = match subFind { case some(r) => r.id == playing.id ? r.message : "", case none => "" }
-  derive finding = findState == "searching" or findState == "syncing"
+  // A finished search's note goes by itself (user, 2026-12-08): "added" after 4 seconds (CC is on by then), why
+  // none were found after 10. findSeen is the title whose finished note is gone.
+  state findSeen = ""
+  derive findProgress = match subFind { case some(r) => r.id == playing.id ? r.progress : 0, case none => 0 }
+  derive findLine = match subFind { case some(r) => r.id == playing.id and findSeen != r.id ? r.message : "", case none => "" }
+  derive finding = findState == "searching" or findState == "syncing" or findState == "queued"
+  // Find CC from a title's or a show's page (the owner's): every search's state, asked again every 3 seconds while
+  // one runs or waits (findsTick). Several episodes can be asked for at once: they wait in line on the server.
+  state findsTick = 0
+  resource finds = loadFinds(base, findsTick) when base != "" and not friend and (isTitle(top(nav).name) or isShow(top(nav).name)) as shape SubFind[] else empty()
+  mutation pageFind as shape SubFind refreshes finds
+  derive findsActive = finds.filter(x => x.state == "searching" or x.state == "syncing" or x.state == "queued").length > 0
   // The TV's player in the web shell: no header, and remote.js draws the time bar.
   derive tvBar = tv and device.platform != "tvos"
   derive canFind = ccTracks.length == 0 and not friend and playing.id != "" and not failed(ccTracks)
@@ -603,7 +618,10 @@ component App
   // The player: start where it was left, then tell mimir-tv every 10 seconds, on pause and at the end.
   action loaded(seconds: number)
     duration = seconds
-    if playing.start > 0 and playing.start < seconds - 30
+    if reloadAt > 0
+      seekTo = reloadAt
+      reloadAt = 0
+    else if playing.start > 0 and playing.start < seconds - 30
       seekTo = playing.start
   action timed(seconds: number)
     position = seconds
@@ -637,6 +655,7 @@ component App
     nav = push(back(nav), playerHref(nav.tab, upNext.id))
   // CC: Off, then each of the title's choices in turn, then Off again (one button, so the TV's remote needs only OK).
   action findCc
+    findSeen = ""
     if not finding and not pending(subFind)
       send subFind = findSubtitles(base, playing.id)
   action pollFind
@@ -647,9 +666,23 @@ component App
       case some(r)
         if r.state == "done" and r.id == playing.id
           ccLabel = r.label
-          ccFound = r.id
+          if nativeCc
+            reloadAt = position
+            ccReload = ccReload + 1
       case none
         ccLabel = ccLabel
+  task ccAddedNote when findState == "done" and findLine != ""
+    every(4000, hideFindLine)
+  task ccNoneNote when (findState == "none" or findState == "limit") and findLine != ""
+    every(10000, hideFindLine)
+  action hideFindLine
+    findSeen = playing.id
+  task pageFindsPoll when findsActive and (isTitle(top(nav).name) or isShow(top(nav).name))
+    every(3000, pollFinds)
+  action pollFinds
+    findsTick = findsTick + 1
+  action findFor(id: string)
+    send pageFind = findSubtitles(base, id)
   task ccFindPoll when finding and isPlayer(top(nav).name)
     every(3000, pollFind)
   action nextCc
@@ -957,7 +990,7 @@ component App
                     EmptyState(symbol="symbol:alert", title="Can't Play", message="mimir-tv didn't answer.")
                   else if playing.url != ""
                     // exact-accept lower-colour-one-scheme
-                    video playing.url id="player-video" background-color="#000000" testId="video" controls=true autoplay=true
+                    video videoUrl id="player-video" background-color="#000000" testId="video" controls=true autoplay=true
                       canStartPictureInPictureAutomaticallyFromInline=true
                       metadata=MediaMetadata(title=playing.title, artist=playing.sub, album="", artwork=playing.art)
                       seekbackwardOffset=15 seekforwardOffset=30 seekbackward=skipBy(-1) seekforward=skipBy(1)
@@ -983,7 +1016,7 @@ component App
                       if ccTracks.length > 0
                         CcButton(on=ccOn, label=ccLabel, press=nextCc)
                       else if canFind
-                        FindCcButton(busy=finding, press=findCc)
+                        FindCcButton(busy=finding, progress=findProgress, press=findCc)
                   if finished
                     // exact-accept lower-colour-one-scheme
                     column testId="up-next" gap=8 padding=16 color="#ffffff"
@@ -1455,28 +1488,37 @@ component App
                             row gap=24 align-items="flex-start" padding="4px 48px 8px"
                               for ep in series.episodes key=ep.id
                                 if ep.season == shownSeason
-                                  button press=play(t.name, ep.id) testId=`ep-${ep.id}` aria-label=`${ep.n}. ${ep.title}`
-                                    width=320 flex-shrink=0 text-align="start" padding=0
-                                    column gap=6 width="100%"
-                                      if ep.still != ""
-                                        image ep.still alt="" width="100%" aspect-ratio="16/9" object-fit="cover" border-radius=10
-                                          background-color="-exact-secondary-background"
-                                      else
-                                        // No picture of its own (a stream source's episodes): the show's poster, dimmed,
-                                        // with the episode's number, not a broken image.
-                                        // exact-accept lower-colour-one-scheme
-                                        box position="relative" width="100%" aspect-ratio="16/9" border-radius=10 overflow="hidden"
-                                          background-color="#000000" testId=`ep-art-${ep.id}`
-                                          image series.thumb alt="" width="100%" height="100%" object-fit="cover" opacity=0.45
+                                  // The card plays; CC under it (Down from the card), the owner's.
+                                  column gap=8 width=320 flex-shrink=0 align-items="flex-start"
+                                    button press=play(t.name, ep.id) testId=`ep-${ep.id}` aria-label=`${ep.n}. ${ep.title}`
+                                      width=320 flex-shrink=0 text-align="start" padding=0
+                                      column gap=6 width="100%"
+                                        if ep.still != ""
+                                          image ep.still alt="" width="100%" aspect-ratio="16/9" object-fit="cover" border-radius=10
+                                            background-color="-exact-secondary-background"
+                                        else
+                                          // No picture of its own (a stream source's episodes): the show's poster, dimmed,
+                                          // with the episode's number, not a broken image.
                                           // exact-accept lower-colour-one-scheme
-                                          text `E${ep.n}` position="absolute" left=14 bottom=8 font="-exact-large-title"
-                                            color="#ffffff"
-                                      if ep.progress > 0 and not ep.played
-                                        row height=4 border-radius=2 background-color="-exact-tertiary-fill"
-                                          row width=`${ep.progress}%` height=4 border-radius=2 background-color="AccentColor"
-                                      text `${ep.n}. ${ep.title}` font="-exact-headline" line-clamp=1
-                                      text ([ep.minutes > 0 ? `${ep.minutes} min` : "", ep.played ? "Watched" : ""].filter(x => x != "").join(" · "))
-                                        font="-exact-subheadline" color="-exact-secondary-label" testId=`ep-state-${ep.id}`
+                                          box position="relative" width="100%" aspect-ratio="16/9" border-radius=10 overflow="hidden"
+                                            background-color="#000000" testId=`ep-art-${ep.id}`
+                                            image series.thumb alt="" width="100%" height="100%" object-fit="cover" opacity=0.45
+                                            // exact-accept lower-colour-one-scheme
+                                            text `E${ep.n}` position="absolute" left=14 bottom=8 font="-exact-large-title"
+                                              color="#ffffff"
+                                        if ep.progress > 0 and not ep.played
+                                          row height=4 border-radius=2 background-color="-exact-tertiary-fill"
+                                            row width=`${ep.progress}%` height=4 border-radius=2 background-color="AccentColor"
+                                        else
+                                          // The same height either way, so each card's CC sits in one line (Down reaches its own).
+                                          row height=4
+                                        text `${ep.n}. ${ep.title}` font="-exact-headline" line-clamp=1
+                                        text ([ep.minutes > 0 ? `${ep.minutes} min` : "", ep.played ? "Watched" : ""].filter(x => x != "").join(" · "))
+                                          font="-exact-subheadline" color="-exact-secondary-label" testId=`ep-state-${ep.id}`
+                                    if not friend and series.id == e.params.id
+                                      CcChip(cc=ep.cc, state=finds.filter(x => x.id == ep.id).map(x => x.state).join(""),
+                                        progress=sum(finds.filter(x => x.id == ep.id).map(x => x.progress)),
+                                        press=findFor(ep.id), testId=`ep-cc-${ep.id}`, small=false)
                     else
                       scroll id=`content-${e.id}` flex=1 min-height=0 testId="show"
                         column gap=12 padding-top=16 padding-bottom=24
@@ -1518,21 +1560,27 @@ component App
                           column gap=4
                             for ep in series.episodes key=ep.id
                               if ep.season == shownSeason
-                                button press=play(t.name, ep.id) testId=`ep-${ep.id}` aria-label=`${ep.n}. ${ep.title}`
-                                  padding="8px 16px" text-align="start"
-                                  row gap=12 align-items="flex-start" width="100%"
-                                    column width=128 flex-shrink=0 gap=3
-                                      image ep.still alt="" width=128 aspect-ratio="16/9" object-fit="cover" border-radius=6
-                                        background-color="-exact-secondary-background"
-                                      if ep.progress > 0 and not ep.played
-                                        row height=3 border-radius=2 background-color="-exact-tertiary-fill"
-                                          row width=`${ep.progress}%` height=3 border-radius=2 background-color="AccentColor"
-                                    column flex=1 min-width=0 gap=2
-                                      text `${ep.n}. ${ep.title}` font="-exact-subheadline"
-                                      text ([ep.minutes > 0 ? `${ep.minutes} min` : "", ep.played ? "Watched" : ""].filter(x => x != "").join(" · "))
-                                        font="-exact-caption1" color="-exact-secondary-label" testId=`ep-state-${ep.id}`
-                                      if ep.desc != ""
-                                        text ep.desc font="-exact-footnote" color="-exact-secondary-label" line-clamp=2
+                                // The episode plays from its row; CC beside it (the owner's): has it, or Find CC.
+                                row align-items="center" gap=4 padding-right=12
+                                  button press=play(t.name, ep.id) testId=`ep-${ep.id}` aria-label=`${ep.n}. ${ep.title}`
+                                    padding="8px 4px 8px 16px" text-align="start" flex=1 min-width=0
+                                    row gap=12 align-items="flex-start" width="100%"
+                                      column width=128 flex-shrink=0 gap=3
+                                        image ep.still alt="" width=128 aspect-ratio="16/9" object-fit="cover" border-radius=6
+                                          background-color="-exact-secondary-background"
+                                        if ep.progress > 0 and not ep.played
+                                          row height=3 border-radius=2 background-color="-exact-tertiary-fill"
+                                            row width=`${ep.progress}%` height=3 border-radius=2 background-color="AccentColor"
+                                      column flex=1 min-width=0 gap=2
+                                        text `${ep.n}. ${ep.title}` font="-exact-subheadline"
+                                        text ([ep.minutes > 0 ? `${ep.minutes} min` : "", ep.played ? "Watched" : ""].filter(x => x != "").join(" · "))
+                                          font="-exact-caption1" color="-exact-secondary-label" testId=`ep-state-${ep.id}`
+                                        if ep.desc != ""
+                                          text ep.desc font="-exact-footnote" color="-exact-secondary-label" line-clamp=2
+                                  if not friend and series.id == e.params.id
+                                    CcChip(cc=ep.cc, state=finds.filter(x => x.id == ep.id).map(x => x.state).join(""),
+                                      progress=sum(finds.filter(x => x.id == ep.id).map(x => x.progress)),
+                                      press=findFor(ep.id), testId=`ep-cc-${ep.id}`, small=true)
                   else if e.name == "library"
                     if failed(libPage)
                       EmptyState(symbol="symbol:alert", title="Can't Open", message="mimir-tv didn't answer.")
@@ -1791,6 +1839,10 @@ component App
                               if page.progress > 0 and not page.played
                                 button press=forget(page.id) buttonStyle="bordered" testId="forget"
                                   text "Remove from Continue Watching"
+                              if not friend and page.apps.length == 0 and page.id == e.params.id
+                                CcChip(cc=page.cc, state=finds.filter(x => x.id == page.id).map(x => x.state).join(""),
+                                  progress=sum(finds.filter(x => x.id == page.id).map(x => x.progress)),
+                                  press=findFor(page.id), testId="title-cc", small=false)
                         if page.people.length > 0
                           column gap=12
                             text "Cast & crew" role="heading" aria-level=3 font="-exact-title2"
@@ -1841,6 +1893,10 @@ component App
                                   image "symbol:heart" testId="list-off"
                                 text (pageListed ? "In My list" : "My list")
                               GoogleLink(href=page.google, testId="google")
+                              if not friend and page.apps.length == 0 and page.id == e.params.id
+                                CcChip(cc=page.cc, state=finds.filter(x => x.id == page.id).map(x => x.state).join(""),
+                                  progress=sum(finds.filter(x => x.id == page.id).map(x => x.progress)),
+                                  press=findFor(page.id), testId="title-cc", small=false)
                               if tvs.length > 0
                                 TvButton(tvs=tvs, menu="tv-menu-title", pick=playTv(page.id))
                               if device.platform == "ios"
@@ -2148,7 +2204,7 @@ component Shelf
             for c in cards key=c.id
               Poster(card=c, href=(toShow and c.show != "" ? showHref(tab, c.show) : cardHref(tab, c)), testId=`${key}-${c.id}`)
 
-// The player's CC button: "CC Off", or the subtitles shown ("CC English"); each press picks the next.
+// The player's CC button, an icon: Off, or the subtitles shown (its label names them); each press picks the next.
 component CcButton
   props
     on: bool
@@ -2161,8 +2217,57 @@ component CcButton
       // exact-accept lower-colour-one-scheme
       border-width=2 border-style="solid" border-color="#ffffff" aria-pressed=on
       aria-label=(on ? `Subtitles: ${label}` : "Subtitles off") border-radius=6 padding="2px 8px" white-space="nowrap"
-      flex-shrink=0 pointer-events="auto" font="-exact-footnote" font-weight=700
-      text "CC"
+      flex-shrink=0 pointer-events="auto"
+      image "symbol:icon.cc" aria-hidden=true
+
+// CC on a title's page and beside each episode (the owner's): "CC" when it has subtitles, else Find CC, then how
+// its search goes (waiting in line, finding, found; none found or the day's downloads used up: try again later).
+component CcChip
+  props
+    cc: bool
+    state: string
+    progress: number
+    press: action
+    testId: string
+    small: bool
+  view
+    // An icon each, its words in its label (user, 2026-12-08: words took too much room). The test id says the state.
+    // One round slot for every state, so the CC badge and the get icon line up in a column of episodes.
+    box width=(small ? 36 : 48) height=(small ? 36 : 48) display="flex" align-items="center" justify-content="center"
+      flex-shrink=0
+      if cc or state == "done"
+        image "symbol:icon.cc" testId=`${testId}-has` aria-label="Has English subtitles" color="-exact-secondary-label"
+          width=(small ? 22 : 28) height=(small ? 22 : 28)
+      else if state == "searching" or state == "syncing"
+        Ring(progress=progress, size=(small ? 36 : 48), testId=`${testId}-finding`, dark=false)
+      else
+        button press=press testId=`${testId}-${state == "queued" ? "waiting" : state == "limit" ? "limit" : state == "none" ? "none" : "find"}`
+          appearance="none" width="100%" height="100%" border-radius="50%" border-width=1 border-style="solid"
+          border-color="-exact-separator" background-color="transparent" display="flex" align-items="center"
+          justify-content="center" color="AccentColor" disabled=(state == "queued" or state == "limit")
+          opacity=(state == "limit" ? 0.5 : 1)
+          aria-label=(state == "queued" ? "Waiting to get English subtitles" : state == "limit" ? "Today's subtitle downloads are used up. Try tomorrow" : state == "none" ? "No English subtitles were found. Try again" : "Get English subtitles")
+          image (state == "queued" or state == "limit" ? "symbol:timer" : state == "none" ? "symbol:refresh" : "symbol:icon.ccget")
+            width=(small ? 22 : 28) height=(small ? 22 : 28)
+
+// How far a search is: a ring that fills, with its percentage inside.
+component Ring
+  props
+    progress: number
+    size: number
+    testId: string
+    dark: bool
+  view
+    // exact-accept lower-colour-one-scheme
+    box testId=testId role="progressbar" aria-valuenow=progress aria-valuemin=0 aria-valuemax=100
+      aria-label="Getting English subtitles" width=size height=size border-radius="50%" display="flex"
+      align-items="center" justify-content="center" flex-shrink=0
+      background-image=`conic-gradient(${dark ? "#ffffff" : "AccentColor"} ${progress * 3.6}deg, ${dark ? "rgba(255, 255, 255, 0.25)" : "-exact-tertiary-fill"} 0deg)`
+      // exact-accept lower-colour-one-scheme
+      box width=(size - 6) height=(size - 6) border-radius="50%" background-color=(dark ? "#1c1c1e" : "Canvas") display="flex"
+        align-items="center" justify-content="center"
+        // exact-accept lower-colour-one-scheme
+        text `${progress}%` testId=`${testId}-pct` font="-exact-caption2" font-weight=600 color=(dark ? "#ffffff" : "-exact-label")
 
 // No subtitles yet: have mimir-tv find English ones (subtitles.py); it says how it goes beside it.
 // How Find CC is going, beside its button. A day's downloads used up is no failure: a calm note with when they come back.
@@ -2188,10 +2293,13 @@ component FindNote
 component FindCcButton
   props
     busy: bool
+    progress: number
     press: action
   view
-    // exact-accept lower-colour-one-scheme
-    button press=press testId="cc-find" color="#ffffff" background-color="rgba(0, 0, 0, 0.55)" disabled=busy
-      aria-label="Find English subtitles" border-radius=8 padding="6px 14px" white-space="nowrap" flex-shrink=0
-      pointer-events="auto"
-      text (busy ? "Finding CC…" : "Find CC")
+    if busy
+      Ring(progress=progress, size=36, testId="cc-find-ring", dark=true)
+    else
+      // exact-accept lower-colour-one-scheme
+      button press=press testId="cc-find" color="#ffffff" background-color="rgba(0, 0, 0, 0.55)"
+        aria-label="Get English subtitles" border-radius=8 padding="6px 8px" flex-shrink=0 pointer-events="auto"
+        image "symbol:icon.ccget" aria-hidden=true

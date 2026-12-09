@@ -7,11 +7,15 @@ provider plugins (catalog_routes.py), and the Library page: what Jellyfin shows,
 - Scan now, with live status: the running scan's percent and each library's item count.
 Settings: settings.py (one settings.json); listens on 127.0.0.1 unless it says otherwise."""
 
+import faulthandler
 import hashlib
 import ipaddress
 import os
+import re
 import secrets
+import signal
 import sqlite3
+import sys
 import tarfile
 import threading
 import time
@@ -23,47 +27,47 @@ from urllib.parse import urlsplit
 
 import httpx
 import uvicorn
-from jobkit import Jobs
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
+from jobkit import Jobs
 from pydantic import BaseModel, Field
 
+from mimir_tv import backup, playcheck, profiles, settings
+from mimir_tv import jobs as app_jobs
 from mimir_tv.alerts import SHOW_CHECK, ShowHealth, check_shows
 from mimir_tv.alerts import router as alerts_router
 from mimir_tv.castdoor import CastLinks
+from mimir_tv.catalog import CatalogError, Catalogs
+from mimir_tv.catalog_routes import hidden_libraries, listing, plugin_paths, roots
+from mimir_tv.catalog_routes import router as catalog_router
 from mimir_tv.friends import Invites, Tailscale
 from mimir_tv.friends import router as friends_router
-from mimir_tv.tvlink import TvLink, account
-from mimir_tv.tvlink import router as tvlink_router
+from mimir_tv.into import router as into_router
 from mimir_tv.jellyfin import Jellyfin, JellyfinError
 from mimir_tv.jf_routes import router as jf_router
 from mimir_tv.kodi import Kodi
 from mimir_tv.mcp_server import router as mcp_router
+from mimir_tv.mylist import ListDates
 from mimir_tv.prereqs import router as prereqs_router
+from mimir_tv.providers import Providers
+from mimir_tv.providers import router as providers_router
 from mimir_tv.recs import Recs
 from mimir_tv.recs import router as recs_router
 from mimir_tv.resolver import start_resolver
-from mimir_tv.catalog import CatalogError, Catalogs
-from mimir_tv.catalog_routes import hidden_libraries, listing, plugin_paths, roots
-from mimir_tv.catalog_routes import router as catalog_router
-from mimir_tv import backup
-from mimir_tv import jobs as app_jobs
-from mimir_tv import settings
 from mimir_tv.streaming import Streaming, StreamingError, pick
 from mimir_tv.streaming import router as streaming_router
-from mimir_tv.subtitles import FFMPEG, Finder, OpenSubtitles, Tools, Yify, sound_of
+from mimir_tv.subtitle_account import Account
+from mimir_tv.subtitle_account import router as subtitles_settings_router
+from mimir_tv.subtitles import FFMPEG, Finder, Tools, Yify, sound_of
 from mimir_tv.taste import Taste
 from mimir_tv.taste import router as taste_router
-from mimir_tv.tv import Tvs, TvError
+from mimir_tv.tv import TvError, Tvs
+from mimir_tv.tvlink import TvLink, account
+from mimir_tv.tvlink import router as tvlink_router
 from mimir_tv.tvmessage import Overlay
 from mimir_tv.tvmessage import router as tvmessage_router
-from mimir_tv.providers import Providers
-from mimir_tv.providers import router as providers_router
 from mimir_tv.vault import Vault
-from mimir_tv.mylist import ListDates
-from mimir_tv import profiles
 from mimir_tv.wizard import allowed
-from mimir_tv.into import router as into_router
 from mimir_tv.wizard import router as wizard_router
 
 STATIC = Path(__file__).parent / "static"
@@ -118,6 +122,7 @@ def create_app(
     sessions: friends' sign-ins (profiles.py); without it the friend door answers nothing."""
     app = FastAPI(title="mimir-tv")
     app.middleware("http")(profiles.door(sessions, jf.visible))
+    app.middleware("http")(play_log)  # outermost: sees what the door and the routes answered
 
     @app.middleware("http")
     async def same_site(request: Request, call_next):
@@ -402,7 +407,40 @@ def create_app(
     return app
 
 
+PLAYS = re.compile(r"/api/jf/play/|/jf/")
+
+
+def player_of(agent: str) -> str:
+    """The kind of player, not the device: enough to tell Apple's player from a browser or a TV."""
+    for mark, name in (("AppleCoreMedia", "apple-player"), ("Android", "android"), ("Safari", "safari")):
+        if mark in agent:
+            return name
+    return "other"
+
+
+async def play_log(request: Request, call_next):
+    """One line for each play and video request (the log, never the query: it can carry a session): when, how it was
+    asked, what was answered and how long it took. What a player was told is then read, not guessed (2026-12-08)."""
+    path = request.url.path
+    if not PLAYS.match(path):
+        return await call_next(request)
+    t = time.monotonic()
+    response = await call_next(request)
+    door = request.headers.get("x-mimir-door") or "home"
+    shown = re.sub(r"[0-9a-f]{32}", lambda m: m.group(0)[:8], path)
+    print(
+        f"play {time.strftime('%H:%M:%S')} {request.method} {shown} -> {response.status_code} "
+        f"{(time.monotonic() - t) * 1000:.0f}ms {player_of(request.headers.get('user-agent', ''))} door={door}",
+        file=sys.stderr,
+        flush=True,
+    )
+    return response
+
+
 def main() -> None:
+    # `kill -USR1 <pid>` writes every thread's Python stack to the log: a hang can be read without root (py-spy
+    # needs root on macOS).
+    faulthandler.register(signal.SIGUSR1, all_threads=True)
     config = settings.config_dir()
     cfg = settings.load(config)
     data = Path(os.environ.get("MIMIR_TV_DATA", Path.home() / "Library/Application Support/mimir-tv"))
@@ -436,8 +474,17 @@ def main() -> None:
     # Friends' sign-ins (profiles.py) and the owner's admin for their accounts and invites (friends.py).
     sessions = profiles.Sessions(data / "mimir-tv.db")
     private = lambda: set(settings.load(config)["private_libraries"])  # noqa: E731
-    # CC's Find for episodes (and films YIFY lacks): an opensubtitles.com API key, from your password manager.
-    subs_key = config / "opensubtitles-key"
+    # CC's Find for episodes (and films YIFY lacks): the house's OpenSubtitles account, in the vault (Settings ›
+    # Subtitles). A key once kept by hand in a file goes into the vault, and the file to the Trash.
+    subs_account = Account(vault)
+    subs_account.take_in(config / "opensubtitles-key", app_jobs.TRASH)
+    finder = Finder(
+        jf,
+        Yify(),
+        Tools(FFMPEG),
+        lambda item: sound_of(item, lambda link: provider_link(link, port)),
+        opensubtitles=subs_account.client,
+    )
     # My list: the Jellyfin favourites, newest first (when each went on it is kept here).
     routers = [
         jf_router(
@@ -458,13 +505,7 @@ def main() -> None:
             tv_apps=tv_apps,
             open_mimir=lambda host: tvs.get(host).open_mimir_tv(),
             friend_base=lambda: settings.load(config)["friends_address"],
-            finder=Finder(
-                jf,
-                Yify(),
-                Tools(FFMPEG),
-                lambda item: sound_of(item, lambda link: provider_link(link, port)),
-                opensubtitles=OpenSubtitles(subs_key.read_text().strip()) if subs_key.exists() else None,
-            ),
+            finder=finder,
         )
     ]
     # Where titles stream, filtered to the house's apps: TMDB, with its API Read Access Token (from your password manager) in
@@ -548,6 +589,7 @@ def main() -> None:
     routers.append(prereqs_router(cfg["jellyfin_url"]))
     # Then setup itself on the same page, one step at a time; it locks once every step is done or skipped.
     routers.append(wizard_router(config, data / "mimir-tv.db", vault, catalogs=catalogs))
+    routers.append(subtitles_settings_router(subs_account, finder, allowed))
     routers.append(into_router(config, catalogs, jf, media_root, streaming))
     # Providers (M2, O1): IPTV played by Jellyfin's Live TV from mimir-tv's local playlist, and plugin providers;
     # logins stay in the vault.
@@ -685,6 +727,23 @@ def start_provider_jobs(
     jobs.register(SHOW_CHECK, show_check)
     last_check = [0.0]
 
+    player = playcheck.Player(Path(catalogs.data))
+
+    def play_check():
+        try:
+            with jobs.run(playcheck.PLAY_CHECK) as run:
+                run.summary = playcheck.check(playcheck.picks(jf), resolver, player)
+        except playcheck.PlayCheckFailed as e:  # recorded as failed, its reason the summary (an alert after two)
+            print("play check:", e)
+        except JellyfinError as e:
+            print("play check failed:", e)
+
+    jobs.define(
+        playcheck.PLAY_CHECK, "Play check: Next up and Continue watching played with Apple's player, as the iPhone", "daily"
+    )
+    jobs.register(playcheck.PLAY_CHECK, play_check)
+    last_play = [0.0]
+
     def hourly():
         first = True
         while True:
@@ -705,6 +764,9 @@ def start_provider_jobs(
             if not first and time.time() - last_check[0] > 23 * 3600 and not jobs.paused(SHOW_CHECK):
                 last_check[0] = time.time()
                 show_check()
+            if not first and time.time() - last_play[0] > 23 * 3600 and not jobs.paused(playcheck.PLAY_CHECK):
+                last_play[0] = time.time()
+                play_check()
             first = False
             time.sleep(3600)
 

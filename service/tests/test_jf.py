@@ -1026,6 +1026,9 @@ def test_a_shows_page_has_its_details_seasons_next_episode_and_episodes_with_the
     series = item(SHOW, "A Show", "Series", ProductionYear=2022, OfficialRating="TV-14", CommunityRating=8.04)
     monkeypatch.setitem(ITEMS, SHOW, series | {"Overview": "Two episodes.", "BackdropImageTags": ["b"]})
     monkeypatch.setattr("tests.test_jf.NEXT_UP", [ITEMS[EP2]])
+    pilot = ITEMS[EP1] | {"MediaSources": [{**ITEMS[EP1]["MediaSources"][0], "Protocol": "File"}]}
+    pilot["MediaSources"][0]["MediaStreams"] = [*pilot["MediaSources"][0]["MediaStreams"], sub(3, "eng")]
+    monkeypatch.setitem(ITEMS, EP1, pilot)  # the pilot has English subtitles beside it
     _, c, _ = setup(tmp_path)
     USER_DATA[EP1] = {"Played": True}
     USER_DATA[EP2] = {"PlaybackPositionTicks": 9_000_000_000}  # a quarter in
@@ -1040,9 +1043,9 @@ def test_a_shows_page_has_its_details_seasons_next_episode_and_episodes_with_the
     assert show["backdrop"] == f"/jf/Items/{SHOW}/Images/Backdrop?maxWidth=1280&quality=85"
     assert [(x["name"], x["n"]) for x in show["seasons"]] == [("Season 1", 1)]
     assert (show["next"]["id"], show["next"]["title"]) == (EP2, "Second")  # the main button plays it
-    assert [(e["season"], e["n"], e["title"], e["played"], e["progress"]) for e in show["episodes"]] == [
-        (1, 1, "Pilot", True, 0),
-        (1, 2, "Second", False, 25),
+    assert [(e["season"], e["n"], e["title"], e["played"], e["progress"], e["cc"]) for e in show["episodes"]] == [
+        (1, 1, "Pilot", True, 0, True),
+        (1, 2, "Second", False, 25, False),
     ]
     assert c.get("/api/jf/show/../Users").status_code == 404
 
@@ -1332,3 +1335,94 @@ def test_a_show_on_my_list_not_started_yet_is_on_next_up_with_its_first_episode(
     assert [i["id"] for i in c.get("/api/jf/home").json()["next_up"]] == [EP1]
     USER_DATA[EP1] = {"Played": True}  # watched elsewhere before Jellyfin's Next up has caught up: the next one
     assert [i["id"] for i in c.get("/api/jf/home").json()["next_up"]] == [EP2]
+
+
+def test_the_iphone_gets_a_titles_subtitles_inside_its_stream_so_full_screen_shows_them(tmp_path, monkeypatch):
+    subbed(monkeypatch)
+    _, c, _ = setup(tmp_path)
+    to = lambda id_, **q: c.get(f"/api/jf/play/{id_}", params=q, follow_redirects=False).headers["location"]
+    # Asked with subs=1: Jellyfin's HLS with the first CC choice as a WebVTT track, the film copied as it is.
+    carried = to(SUBBED, subs=1)
+    assert carried.startswith(f"/jf/Videos/{SUBBED}/master.m3u8?")
+    assert "SubtitleMethod=Hls&SubtitleStreamIndex=3" in carried and "AllowVideoStreamCopy=true" in carried
+    assert "VideoBitrate=20000000" in carried  # copied, at a declared rate (its own is not known here)
+    assert to(SUBBED).startswith(f"/jf/Videos/{SUBBED}/stream?static=true")  # other players: as before
+    # The iPhone always gets HLS, the film copied as it is: one route (its player refused some MP4s played directly).
+    plain = to(MOVIE, subs=1)
+    assert plain.startswith(f"/jf/Videos/{MOVIE}/master.m3u8?") and "AllowVideoStreamCopy=true" in plain
+    assert "SubtitleMethod" not in plain and "VideoBitrate=20000000" in plain
+    assert to(MOVIE).startswith(f"/jf/Videos/{MOVIE}/stream?static=true")  # other players: as before
+
+
+def test_a_titles_page_says_whether_cc_can_show_it_already(tmp_path, monkeypatch):
+    subbed(monkeypatch)
+    _, c, _ = setup(tmp_path)
+    assert c.get("/api/jf/title", params={"id": SUBBED}).json()["cc"] is True
+    assert c.get("/api/jf/title", params={"id": MOVIE}).json()["cc"] is False
+
+
+class Upstream:
+    """Jellyfin's streamed answer: its chunks, and whether its connection was given back."""
+
+    def __init__(self):
+        self.closed = False
+
+    def iter_bytes(self, size):
+        yield from (b"a" * size, b"b" * size, b"c")
+
+    def close(self):
+        self.closed = True
+
+
+def test_a_stream_passed_on_gives_its_connection_back_even_when_the_player_walks_away():
+    from mimir_tv.jf_routes import passed_on
+
+    r = Upstream()
+    assert b"".join(passed_on(r)).endswith(b"c") and r.closed  # read to the end
+    r = Upstream()
+    body = passed_on(r)
+    next(body)
+    body.close()  # the player cancelled after one chunk (an HLS player does, all the time)
+    assert r.closed
+
+
+def test_apples_player_asks_with_head_first_and_gets_what_a_get_would_say(tmp_path):
+    _, c, _ = setup(tmp_path)
+    play = c.head(f"/api/jf/play/{MOVIE}", follow_redirects=False)
+    assert play.status_code == 302 and play.headers["location"].startswith(f"/jf/Videos/{MOVIE}/stream?static=true")
+    head = c.head(f"/jf/Videos/{MOVIE}/stream", params={"static": "true"})
+    assert head.status_code == 200 and head.content == b""  # no video sent
+    assert head.headers["content-length"] == str(len(BYTES)) and "content-range" not in head.headers
+    part = c.head(f"/jf/Videos/{MOVIE}/stream", params={"static": "true"}, headers={"Range": "bytes=100-199"})
+    assert part.status_code == 206 and part.headers["content-range"] == f"bytes 100-199/{len(BYTES)}"
+
+
+def test_each_play_and_video_request_leaves_one_line_saying_what_was_answered_never_a_token(tmp_path, capsys):
+    _, c, _ = setup(tmp_path)
+    capsys.readouterr()
+    agent = {"User-Agent": "AppleCoreMedia/1.0.0 (iPhone; U; CPU OS 27_2 like Mac OS X; en_us)"}
+    c.get(f"/api/jf/play/{MOVIE}?mt=secret-session&subs=1", headers=agent, follow_redirects=False)
+    c.get(f"/jf/Videos/{'f' * 32}/stream?static=true&mt=secret-session")
+    c.get("/api/jf/browse")  # not a play: no line
+    lines = [x for x in capsys.readouterr().err.splitlines() if x.startswith("play ")]
+    assert len(lines) == 2
+    assert f"GET /api/jf/play/{MOVIE[:8]} -> 302" in lines[0] and "apple-player door=home" in lines[0]
+    assert f"GET /jf/Videos/{'f' * 8}/stream -> 404" in lines[1]
+    assert not any("secret" in x or "mt=" in x or MOVIE in x for x in lines)
+
+
+def test_the_iphones_copy_declares_the_films_real_bitrate_so_its_player_waits_for_each_part(tmp_path, monkeypatch):
+    film = item(MOVIE, "Family Film 4K", "Movie")
+    film["MediaSources"][0]["MediaStreams"] = [
+        {"Type": "Video", "Codec": "h264", "BitRate": 3_500_000},
+        {"Type": "Audio", "Codec": "aac", "BitRate": 128_000},
+    ]
+    monkeypatch.setitem(ITEMS, MOVIE, film)
+    _, c, _ = setup(tmp_path)
+    to = c.get(f"/api/jf/play/{MOVIE}", params={"subs": 1}, follow_redirects=False).headers["location"]
+    assert "AllowVideoStreamCopy=true" in to  # still copied
+    assert "VideoBitrate=3675000" in to and "AudioBitrate=128000" in to  # 5% above the source: Jellyfin copies
+
+    film["MediaSources"][0]["MediaStreams"] = [{"Type": "Video", "Codec": "h264"}, {"Type": "Audio", "Codec": "aac"}]
+    to = c.get(f"/api/jf/play/{MOVIE}", params={"subs": 1}, follow_redirects=False).headers["location"]
+    assert "VideoBitrate=20000000" in to  # not known: a safe high rate, never Jellyfin's 256 kbit/s

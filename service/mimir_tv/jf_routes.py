@@ -10,7 +10,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 import unicodedata
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
@@ -18,7 +18,6 @@ import httpx
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
-from starlette.background import BackgroundTask
 
 from mimir_tv.jellyfin import Jellyfin, JellyfinError
 from mimir_tv.kodi import Kodi, KodiError
@@ -274,14 +273,51 @@ def cue_text(text: str) -> str:
     return "\n".join(line.strip() for line in CUE_MARKUP.sub("", text).replace("\\N", "\n").split("\n")).strip()
 
 
-def play_source(item: dict) -> str:
+def passed_on(r) -> Iterator[bytes]:
+    """Jellyfin's answer, chunk by chunk, closed however the player's request ends: read to its end, or walked away
+    from (an HLS player cancels requests all the time). A close left to a background task ran only for a finished
+    answer, so a walked-away stream kept its connection to Jellyfin."""
+    try:
+        yield from r.iter_bytes(1 << 16)
+    finally:
+        r.close()
+
+
+# A copy whose bitrate Jellyfin doesn't know (a stream it read only in part) still declares one: high enough that
+# Jellyfin copies anything a phone plays, and the iPhone's player waits long enough for each part.
+UNKNOWN_RATE = 20_000_000
+
+
+def play_source(item: dict, subtitle: int | None = None, hls: bool = False) -> str:
+    """The player's link. hls (the iPhone): always Jellyfin's HLS, the picture and sound copied as they are when they
+    would have played directly (no work for the Air): the iPhone's player refused some MP4s played directly that it
+    played as HLS (2026-12-08, an episode whose file the Mac's player played), so the iPhone gets one route.
+    subtitle: a text subtitle track carried inside that stream as WebVTT (the iPhone's player shows a stream's own
+    subtitles, in full screen and in its menu, never a file beside it)."""
     src = (item.get("MediaSources") or [{}])[0]
     streams = src.get("MediaStreams") or []
     video = next((s.get("Codec") for s in streams if s.get("Type") == "Video"), None)
     audio = next((s.get("Codec") for s in streams if s.get("Type") == "Audio"), None)
     containers = set((src.get("Container") or "").split(","))
     sid = src.get("Id", item["Id"])
-    if containers & DIRECT_CONTAINERS and video in DIRECT_VIDEO and audio in DIRECT_AUDIO:
+    direct = bool(containers & DIRECT_CONTAINERS) and video in DIRECT_VIDEO and audio in DIRECT_AUDIO
+    if subtitle is not None or hls:
+        carried = f"&SubtitleMethod=Hls&SubtitleStreamIndex={subtitle}" if subtitle is not None else ""
+        if direct:
+            # The copy's real bitrates, so its playlist says them: without them Jellyfin declared 256 kbit/s for a
+            # 3.7 Mbit/s episode, and the iPhone's player, timing each part by that, gave up on the first part again
+            # and again (2026-12-08). The video's a little above the source's, so Jellyfin still copies it.
+            vb = next((s.get("BitRate") for s in streams if s.get("Type") == "Video"), None) or src.get("Bitrate")
+            ab = next((s.get("BitRate") for s in streams if s.get("Type") == "Audio"), None)
+            rates = f"&VideoBitrate={int(vb * 1.05) if vb else UNKNOWN_RATE}" + (
+                f"&AudioBitrate={int(ab)}" if ab else ""
+            )
+            return (
+                f"/jf/Videos/{item['Id']}/master.m3u8?MediaSourceId={sid}&VideoCodec={video}&AudioCodec={audio}"
+                f"&AllowVideoStreamCopy=true&AllowAudioStreamCopy=true&SegmentContainer=mp4&MinSegments=1{rates}{carried}"
+            )
+        return play_source(item) + carried
+    if direct:
         return f"/jf/Videos/{item['Id']}/stream?static=true&MediaSourceId={sid}"
     return (
         f"/jf/Videos/{item['Id']}/master.m3u8?MediaSourceId={sid}&VideoCodec=h264&AudioCodec=aac"
@@ -603,7 +639,7 @@ def router(
             more = [card(x) for x in jf.similar(id) if x.get("Type") in PLAYABLE | {"Series"}]
         except JellyfinError:
             more = []
-        return details_of(i) | {"more": more, "apps": on_apps(i)}
+        return details_of(i) | {"more": more, "apps": on_apps(i), "cc": bool(subtitle_tracks(i))}
 
     @api.get("/api/jf/show/{id}")
     def show_page(id: str = Path(pattern=ID)):
@@ -632,6 +668,7 @@ def router(
                 "season": e.get("ParentIndexNumber") or 0,
                 "n": e.get("IndexNumber") or 0,
                 "added": e.get("DateCreated") or "",
+                "cc": bool(subtitle_tracks(e)),  # CC can show it already; else Find CC beside it
             }
             for e in raw
         ]
@@ -780,10 +817,18 @@ def router(
         except JellyfinError:
             return item  # plays as before, through HLS (no seeking ahead)
 
-    @api.get("/api/jf/play/{id}")
-    def play(id: str, request: Request):
+    def carried(item: dict, subs: bool) -> int | None:
+        """The subtitle track the iPhone's player carries in the stream (subs=1): the title's first CC choice."""
+        tracks = subtitle_tracks(item) if subs else []
+        return tracks[0]["index"] if tracks else None
+
+    # GET and HEAD: Apple's player (the iPhone, the Mac) asks for a link's headers first with HEAD; a GET-only route
+    # answered it 404 and the player showed a struck-out play icon (2026-12-08).
+    @api.api_route("/api/jf/play/{id}", methods=["GET", "HEAD"])
+    def play(id: str, request: Request, subs: bool = False):
         """Play here's video source: a link the page sets at once, inside the tap (iOS starts a video only from a
-        tap, so the page cannot wait for an answer first); this sends it on to the file or to Jellyfin's HLS."""
+        tap, so the page cannot wait for an answer first); this sends it on to the file or to Jellyfin's HLS.
+        subs=1 (the iPhone): always Jellyfin's HLS, with the title's subtitles inside when it has any."""
         item = guard(jf.item, id)
         if friend():
             return friend_play(item, request)
@@ -793,7 +838,8 @@ def router(
             raise HTTPException(400, "not a video")
         if dates and item.get("SeriesId"):  # a show watched again is back on Next up
             dates.dismiss_show(item["SeriesId"], False)
-        return RedirectResponse(play_source(probed(item)), 302)
+        item = probed(item)
+        return RedirectResponse(play_source(item, carried(item, subs), hls=subs), 302)
 
     def friend_play(item: dict, request: Request) -> RedirectResponse:
         """A friend's play (profiles.py; Jellyfin already refused what their account can't see): a provider's title
@@ -813,6 +859,13 @@ def router(
     def app_ids():
         """What the iPhone's Jellyfin app needs to open an item: the app (Settings: phone_app), and Swiftfin's ids."""
         return guard(jf.app_ids) | {"app": phone_app()}
+
+    @api.get("/api/jf/subtitles/finds")
+    def finds():
+        """Every title's search since mimir-tv started (a title and a show's page show each episode's): the owner's."""
+        if not finder:
+            raise HTTPException(404)
+        return finder.every()
 
     @api.get("/api/jf/subtitles/{id}")
     def subtitles(id: str = Path(pattern=ID)):
@@ -1053,17 +1106,33 @@ def router(
             raise HTTPException(502, str(e)) from e
         return {"playing": item.get("Name")}
 
-    def relay(path: str, request: Request, extra: dict | None = None) -> StreamingResponse:
+    def relay(path: str, request: Request, extra: dict | None = None) -> Response:
         if not PASSABLE.fullmatch(path):
             raise HTTPException(404)
+        if request.method == "HEAD":
+            return headers_of(path, request, extra)
         headers = {k: v for k, v in request.headers.items() if k.lower() in ("range", "if-range")}
         r = guard(jf.raw, "/" + path, dict(request.query_params), headers)
         out = {k: v for k, v in r.headers.items() if k.lower() in PASS_HEADERS} | (extra or {})
-        return StreamingResponse(
-            r.iter_bytes(1 << 16), status_code=r.status_code, headers=out, background=BackgroundTask(r.close)
-        )
+        return StreamingResponse(passed_on(r), status_code=r.status_code, headers=out)
 
-    @api.get("/jf/{path:path}")
+    def headers_of(path: str, request: Request, extra: dict | None) -> Response:
+        """A HEAD: what a GET would answer, without its body. Jellyfin is asked for the first byte and let go at once,
+        so no video is sent and no connection is kept."""
+        asked = request.headers.get("range")
+        r = guard(jf.raw, "/" + path, dict(request.query_params), {"range": asked or "bytes=0-0"})
+        try:
+            out = {k: v for k, v in r.headers.items() if k.lower() in PASS_HEADERS} | (extra or {})
+            whole = (r.headers.get("content-range") or "").rpartition("/")[2]
+            if not asked and r.status_code == 206 and whole.isdigit():  # the whole file's answer, as a GET's
+                out.pop("content-range", None)
+                out["content-length"] = whole
+                return Response(status_code=200, headers=out)
+            return Response(status_code=r.status_code, headers=out)
+        finally:
+            r.close()
+
+    @api.api_route("/jf/{path:path}", methods=["GET", "HEAD"])
     def passthrough(path: str, request: Request):
         """Video bytes, HLS playlists and segments, and images, with the API key added here. A friend's video only
         when their account may see it: Jellyfin streams any item to any signed-in user."""

@@ -412,6 +412,7 @@ def test_a_friend_gets_cc_choices_only_for_titles_in_their_libraries(app):
     assert c.get(f"/api/jf/subtitles/{FAMILY}", headers=friend).status_code == 404
     assert c.get(f"/api/jf/subtitles/{FAMILY}/2", headers=friend).status_code == 404
     assert c.post(f"/api/jf/subtitles/{FILM}/find", headers=friend).status_code == 404  # finding is the owner's
+    assert c.get("/api/jf/subtitles/finds", headers=friend).status_code == 404
 
 
 def test_a_friend_casts_only_to_the_jellyfin_app_on_their_own_tv(app):

@@ -67,7 +67,7 @@ test "the player's CC button turns subtitles on and off, and draws the line for 
   clock data
   tap "play"
   clock data
-  expect text "cc" == "CC"
+  expect tree has "cc"
   expect tree missing "cc-line"
   tap "cc"
   clock data
@@ -82,16 +82,19 @@ test "a title with no subtitles finds them with Find CC, says how it goes, then 
   tap "play"
   clock data
   expect tree missing "cc"
-  expect text "cc-find" == "Find CC"
+  expect enabled "cc-find"
   tap "cc-find"
   clock data
   expect text "cc-find-line" == "Looking for English subtitles…"
-  expect text "cc-find" == "Finding CC…"
+  expect text "cc-find-ring-pct" == "40%"
   clock +3000
   clock data
-  expect text "cc" == "CC"
+  expect tree has "cc"
   expect text "cc-line" == "Hello there"
   expect text "cc-find-line" == "English subtitles added."
+  clock +4000
+  expect tree missing "cc-find-line"
+  expect tree has "cc"
 
 test "on an iPhone, the player's own subtitles show a title's subtitles: no second CC button or line over them" on ios
   tap "resume-m5"
@@ -101,16 +104,76 @@ test "on an iPhone, the player's own subtitles show a title's subtitles: no seco
   expect tree missing "cc"
   expect tree missing "cc-line"
 
-test "on an iPhone, what Find CC adds is drawn for this play, as the player's own can't show it until it plays again" on ios
+test "on an iPhone, what Find CC adds starts the stream again with them inside, so full screen shows them" on ios
   at "/title/m1"
   clock data
   tap "play"
   clock data
+  expect state ccReload == 0
   tap "cc-find"
   clock data
   clock +3000
   clock data
-  expect text "cc-line" == "Hello there"
+  expect state ccReload == 1
+  expect tree missing "cc-line"
+  expect tree missing "cc"
+
+test "a show's episodes say which have CC; Find CC beside several waits in line, then each says CC"
+  at "/show/s1"
+  clock data
+  expect tree has "ep-cc-e1-has"
+  expect tree has "ep-cc-e2-find"
+  tap "ep-cc-e2-find"
+  clock data
+  tap "ep-cc-e3-find"
+  clock data
+  expect tree has "ep-cc-e2-finding"
+  expect tree has "ep-cc-e3-waiting"
+  clock +3000
+  clock data
+  expect tree has "ep-cc-e2-has"
+  expect tree has "ep-cc-e3-finding"
+  clock +3000
+  clock data
+  expect tree has "ep-cc-e3-has"
+
+test "on a TV, each episode's card has CC under it"
+  prefer platform tvos
+  at "/show/s1"
+  clock data
+  expect tree has "ep-cc-e1-has"
+  tap "ep-cc-e2-find"
+  clock data
+  expect tree has "ep-cc-e2-finding"
+  clock +3000
+  clock data
+  expect tree has "ep-cc-e2-has"
+
+test "on a TV, a film's page gets its subtitles beside Play"
+  prefer platform tvos
+  at "/title/m1"
+  clock data
+  tap "title-cc-find"
+  clock data
+  expect tree has "title-cc-finding"
+  expect text "title-cc-finding-pct" == "40%"
+
+test "a film with subtitles says CC on its page"
+  at "/title/m5"
+  clock data
+  expect tree has "title-cc-has"
+
+test "a film's page offers Find CC, and says CC once it has subtitles"
+  at "/title/m1"
+  clock data
+  expect tree has "title-cc-find"
+  tap "title-cc-find"
+  clock data
+  expect tree has "title-cc-finding"
+  expect text "title-cc-finding-pct" == "40%"
+  clock +3000
+  clock data
+  expect tree has "title-cc-has"
 
 test "when the day's subtitle downloads are used up, Find CC says so calmly, with when they come back"
   at "/title/m3"
@@ -122,8 +185,13 @@ test "when the day's subtitle downloads are used up, Find CC says so calmly, wit
   clock data
   expect tree has "cc-limit"
   expect text "cc-find-line" == "Today's subtitle downloads are used up. Find CC works again at 6:00 PM."
-  expect text "cc-find" == "Find CC"
+  expect enabled "cc-find"
   expect tree missing "cc"
+  clock +4000
+  expect tree has "cc-limit"
+  clock +6000
+  expect tree missing "cc-limit"
+  expect enabled "cc-find"
 
 test "an address that doesn't answer names itself and points to Settings"
   tap "settings"

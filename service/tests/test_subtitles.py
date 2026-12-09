@@ -1,6 +1,9 @@
 import io
 import json
 import random
+import struct
+import subprocess
+import wave
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -168,7 +171,7 @@ def test_opensubtitles_downloads_peoples_own_english_files_best_first_as_asked_f
             return httpx.Response(200, content=f"file {r.url.path}".encode("utf-8-sig"))
         return httpx.Response(404)
 
-    found = S.OpenSubtitles("k", httpx.MockTransport(site)).candidates(EPISODE)
+    found = S.OpenSubtitles("k", transport=httpx.MockTransport(site)).candidates(EPISODE)
     assert next(found) == "file /3.srt"  # trusted first, then the most downloaded; machine, AI and French left out
     assert [a for a in asked if a[2] == "/api/v1/download"] == [("POST", "api.opensubtitles.com", "/api/v1/download")]
     assert list(found) == ["file /2.srt"]
@@ -185,7 +188,7 @@ def test_opensubtitles_used_up_for_the_day_says_when_it_comes_back(tmp_path):
             406, json={"message": "You have downloaded your allowed 5 subtitles", "reset_time_utc": reset}
         )
 
-    episodes = S.OpenSubtitles("k", httpx.MockTransport(site))
+    episodes = S.OpenSubtitles("k", transport=httpx.MockTransport(site))
     f, jf, tools, _ = finder(tmp_path, [], episodes)
     answer = f.start(SHOW_EP)
     local = (back.replace(microsecond=0) + timedelta(seconds=1)).astimezone()
@@ -194,6 +197,60 @@ def test_opensubtitles_used_up_for_the_day_says_when_it_comes_back(tmp_path):
     )
     assert tools.sounds == [] and jf.refreshed == []
     assert S.back_at({}) == "tomorrow"
+
+
+class Media:
+    """ffprobe and ffmpeg over a 20-minute film whose sound at second t is the sample value t (so order shows); each
+    piece a little short or long, as a real seek gives. fail: pieces fail (a provider refusing several connections)."""
+
+    def __init__(self, seconds=1200, fail=False):
+        self.seconds, self.fail, self.pulls = seconds, fail, []
+
+    def __call__(self, cmd, **kw):
+        if "ffprobe" in cmd[0]:
+            return subprocess.CompletedProcess(cmd, 0, f"{self.seconds}\n" if self.seconds else "N/A\n", "")
+        start = float(cmd[cmd.index("-ss") + 1]) if "-ss" in cmd else 0.0
+        length = float(cmd[cmd.index("-t") + 1]) if "-t" in cmd else self.seconds - start
+        self.pulls.append((start, "-t" in cmd))
+        if self.fail and "-t" in cmd:
+            raise subprocess.CalledProcessError(1, cmd)
+        rate = S.RATE
+        report = Path(cmd[cmd.index("-progress") + 1])
+        report.write_text(f"out_time_us={int(length * 1e6) // 2}\nprogress=continue\nout_time_us={int(length * 1e6)}\n")
+        n = int((length + (0.2 if "-t" in cmd else 0)) * rate)  # a seek lands a little late: a piece runs over
+        with wave.open(cmd[-1], "wb") as w:
+            w.setnchannels(1), w.setsampwidth(2), w.setframerate(S.RATE)
+            w.writeframes(b"".join(struct.pack("<h", int(start + i / rate)) for i in range(n)))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+
+def seconds_of(wav: Path) -> list[int]:
+    with wave.open(str(wav)) as w:
+        pcm = w.readframes(w.getnframes())
+    return [struct.unpack("<h", pcm[i : i + 2])[0] for i in range(0, len(pcm), 2)]
+
+
+def test_a_films_sound_is_pulled_in_pieces_side_by_side_and_joined_where_each_belongs(tmp_path, monkeypatch):
+    monkeypatch.setattr(S, "RATE", 1600)  # a small sound: 1600 samples a second
+    media, said = Media(), []
+    S.Tools("/jf/ffmpeg", run=media).sound("https://cdn.example/f.mp4", tmp_path / "s.wav", said.append)
+    assert sorted(media.pulls) == [(i * 200.0, i < 5) for i in range(6)]  # 6 pieces of 200 s; the last to the end
+    assert said[-1] == 1.0  # each piece's -progress file: all of it is here
+    got = seconds_of(tmp_path / "s.wav")
+    assert len(got) == 1200 * 1600  # exactly the film's length, though each piece ran over
+    assert [got[t * 1600] for t in (0, 199, 200, 601, 1199)] == [0, 199, 200, 601, 1199]  # each second in its place
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["s.wav"]  # the pieces are gone
+
+
+def test_the_sound_is_pulled_in_one_when_pieces_fail_or_its_length_is_unknown(tmp_path, monkeypatch):
+    monkeypatch.setattr(S, "RATE", 1600)
+    media = Media(fail=True)
+    S.Tools("/jf/ffmpeg", run=media).sound("https://cdn.example/f.mp4", tmp_path / "s.wav")
+    assert media.pulls[-1] == (0.0, False) and len(seconds_of(tmp_path / "s.wav")) == 1200 * 1600
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["s.wav"]
+    media = Media(seconds=0)
+    S.Tools("/jf/ffmpeg", run=media).sound("https://cdn.example/f.mp4", tmp_path / "s.wav")
+    assert media.pulls == [(0.0, False)]
 
 
 class Jf:
@@ -215,13 +272,18 @@ class Jf:
         streams = [{"Type": "Audio", "Codec": "aac"}]
         if id_ in self.refreshed and (self.folder / "A Film.en.srt").exists():
             streams.append({"Type": "Subtitle", "IsExternal": True, "Language": "eng", "IsTextSubtitleStream": True})
-        return place | {
-            "Id": id_,
-            "Type": kind,
-            "ProviderIds": ids,
-            "Path": str(self.folder / "A Film.strm"),
-            "MediaSources": [{"Id": id_, "Path": "https://lan.example/play?p=1", "MediaStreams": streams}],
-        }
+        names = {"Name": "A Film"} if kind == "Movie" else {"SeriesName": "A Show"}
+        return (
+            place
+            | names
+            | {
+                "Id": id_,
+                "Type": kind,
+                "ProviderIds": ids,
+                "Path": str(self.folder / "A Film.strm"),
+                "MediaSources": [{"Id": id_, "Path": "https://lan.example/play?p=1", "MediaStreams": streams}],
+            }
+        )
 
     def __call__(self, r: httpx.Request) -> httpx.Response:
         if r.url.path == "/Users":
@@ -253,8 +315,10 @@ class Tools:
     def __init__(self):
         self.sounds = []
 
-    def sound(self, source, wav):
+    def sound(self, source, wav, progress=lambda done: None):
         self.sounds.append(source)
+        for done in (0.5, 1.0):
+            progress(done)
 
     def speech(self, wav):
         return SPEECH
@@ -273,7 +337,7 @@ def finder(tmp_path, found, episodes=None):
         lambda film: S.sound_of(film, lambda link: "https://cdn.example/f.mp4"),
         start=lambda run: run(),
         wait=0,
-        opensubtitles=episodes,
+        opensubtitles=lambda: episodes,
     )
     return f, jf, tools, search
 
@@ -281,7 +345,13 @@ def finder(tmp_path, found, episodes=None):
 def test_find_keeps_the_candidate_that_fits_beside_the_film_and_jellyfin_picks_it_up(tmp_path):
     f, jf, tools, search = finder(tmp_path, [srt(OTHER), srt(LINES)])
     assert f.start(FILM)["state"] == "done"
-    assert f.status(FILM) == {"id": FILM, "state": "done", "message": "English subtitles added.", "label": "English"}
+    assert f.status(FILM) == {
+        "id": FILM,
+        "state": "done",
+        "message": "English subtitles added.",
+        "label": "English",
+        "progress": 100,
+    }
     assert (tmp_path / "A Film.en.srt").read_text() == srt(LINES)  # the second: the first is another film's
     assert search.asked == ["tt0063350"] and tools.sounds == ["https://cdn.example/f.mp4"] and jf.refreshed == [FILM]
 
@@ -293,11 +363,23 @@ def test_find_writes_nothing_when_no_candidate_fits_or_none_is_found(tmp_path):
         "state": "none",
         "message": "No English subtitles could be found and synced for this film.",
         "label": "",
+        "progress": 0,
     }
     assert not (tmp_path / "A Film.en.srt").exists() and jf.refreshed == []
     f, _, tools, _ = finder(tmp_path, [])
     assert f.start(FILM)["message"] == "No English subtitles could be found for this film."
     assert tools.sounds == []  # no sound pulled for nothing
+
+
+def test_a_search_says_how_far_it_is_while_the_sound_comes_in(tmp_path):
+    f, _, tools, _ = finder(tmp_path, [srt(LINES)])
+    seen = []
+    pull = tools.sound
+    tools.sound = lambda source, wav, progress: pull(
+        source, wav, lambda done: (progress(done), seen.append(f.status(FILM)["progress"]))
+    )
+    assert f.start(FILM)["progress"] == 100
+    assert seen == [45, 85]  # half the sound: 5 + 40; all of it: 85; then the sync and Jellyfin take it to 100
 
 
 def test_find_stops_at_the_first_that_fits_so_no_more_are_downloaded(tmp_path):
@@ -322,9 +404,95 @@ def test_an_episode_is_found_by_its_series_imdb_id_season_and_number(tmp_path):
         "state": "done",
         "message": "English subtitles added.",
         "label": "English",
+        "progress": 100,
     }
     assert episodes.asked == [EPISODE]
     assert yify.asked == [] and jf.refreshed == [SHOW_EP]
+
+
+def test_opensubtitles_with_a_login_signs_in_once_and_downloads_as_the_account():
+    asked = []
+
+    def site(r: httpx.Request) -> httpx.Response:
+        asked.append((r.url.path, r.headers.get("authorization", "")))
+        if r.url.path == "/api/v1/subtitles":
+            return httpx.Response(200, json={"data": [result(1), result(2)]})
+        if r.url.path == "/api/v1/login":
+            assert json.loads(r.content) == {"username": "house", "password": "pw"}
+            return httpx.Response(200, json={"token": "t1", "user": {"allowed_downloads": 20}})
+        if r.url.path == "/api/v1/download":
+            return httpx.Response(200, json={"link": "https://dl.example/a.srt", "remaining": 19})
+        return httpx.Response(200, content=b"subs")
+
+    os = S.OpenSubtitles("k", "house", "pw", transport=httpx.MockTransport(site))
+    assert list(os.candidates(EPISODE)) == ["subs", "subs"]
+    assert [a for a in asked if a[0] == "/api/v1/login"] == [("/api/v1/login", "")]  # once
+    assert [a for a in asked if a[0] == "/api/v1/download"] == [("/api/v1/download", "Bearer t1")] * 2
+    assert os.remaining == 19
+
+
+def test_a_login_that_meets_the_one_a_second_limit_waits_and_tries_once_more(monkeypatch):
+    monkeypatch.setattr(S.time, "sleep", lambda s: None)
+    tries = []
+
+    def site(r: httpx.Request) -> httpx.Response:
+        if r.url.path == "/api/v1/login":
+            tries.append(1)
+            return httpx.Response(429 if len(tries) == 1 else 200, json={"token": "t1"})
+        return httpx.Response(404)
+
+    os = S.OpenSubtitles("k", "house", "pw", transport=httpx.MockTransport(site))
+    os.login()
+    assert os.token == "t1" and len(tries) == 2
+
+
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        (lambda r: httpx.Response(401 if r.url.path == "/api/v1/subtitles" else 200), S.BAD_KEY),
+        (lambda r: httpx.Response(503), S.DOWN),
+        (
+            lambda r: (
+                httpx.Response(401)
+                if r.url.path == "/api/v1/download"
+                else httpx.Response(200, json={"data": [result(1)]})
+            ),
+            S.BAD_KEY,
+        ),
+    ],
+)
+def test_opensubtitles_trouble_reaches_the_player_as_one_plain_line(tmp_path, answer, said):
+    episodes = S.OpenSubtitles("k", transport=httpx.MockTransport(answer))
+    f, _, _, _ = finder(tmp_path, [], episodes)
+    assert f.start(SHOW_EP) | {"id": ""} == {"id": "", "state": "none", "message": said, "label": "", "progress": 0}
+
+
+def test_finished_searches_are_listed_for_settings_newest_first(tmp_path):
+    episodes = Search([srt(LINES)])
+    f, _, _, _ = finder(tmp_path, [], episodes)
+    f.start(FILM)
+    f.start(SHOW_EP)
+    assert [(r["title"], r["state"]) for r in f.recent()] == [("A Show S2E5", "done"), ("A Film", "done")]
+
+
+def test_searches_asked_for_while_one_runs_wait_in_line_and_run_in_order(tmp_path):
+    episodes = Search([srt(LINES)])
+    later = []
+    f, jf, _, _ = finder(tmp_path, [srt(LINES)], episodes)
+    f.begin = later.append  # the first search starts in the background, still running
+    assert f.start(FILM)["state"] == "searching"
+    assert f.start(SHOW_EP) | {"id": ""} == {
+        "id": "",
+        "state": "queued",
+        "message": "Waiting for another title's subtitles…",
+        "label": "",
+        "progress": 0,
+    }
+    assert f.start(SHOW_EP)["state"] == "queued" and len(later) == 1  # asked again: still in line, once
+    assert sorted((x["id"], x["state"]) for x in f.every()) == sorted([(FILM, "searching"), (SHOW_EP, "queued")])
+    later[0]()
+    assert jf.refreshed == [FILM, SHOW_EP] and [x["state"] for x in f.every()] == ["done", "done"]
+    assert f.busy == "" and f.start(PLAIN)["state"] == "searching" and len(later) == 2  # free: starts at once
 
 
 def test_find_says_why_a_title_cant_be_searched(tmp_path):

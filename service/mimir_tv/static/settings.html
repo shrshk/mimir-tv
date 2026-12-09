@@ -69,6 +69,7 @@ const CARDS = [
     <div class="mute">Your apps (none ticked: every app counts)</div>
     <div class="checks">${c.all_apps.map(a => `<label class="row"><input type="checkbox" name="app" value="${a.key}" ${c.apps.split(",").map(x => x.trim()).includes(a.key) ? "checked" : ""}> ${esc(a.name)}</label>`).join("")}</div>
     <label>Country (two letters)<input type="text" name="region" maxlength="2" value="${esc(c.region)}"></label>`},
+  {key: "subtitles", title: "Subtitles", off: () => subs?.key, form: () => subsForm()},
   {key: "into", title: "Into Jellyfin", form: () => intoForm()},
   {key: "recs", title: "Recommendations", form: c => `
     <p class="mute">Applies at once, on the page and for an assistant. Leave everything unticked for no rules.</p>
@@ -180,6 +181,16 @@ function lines(key) {
     return `<div class="line opt"><span class="mark">–</span><span>${l}</span></div>`
       + `<div class="line opt"><span class="mark">–</span><span>Whole catalogue: ${whole} · On my apps: ${apps}</span></div>`;
   }
+  if (key === "subtitles") {
+    if (!subs) return "";
+    const line = (ok, text) => `<div class="line ${ok ? "ok" : "opt"}"><span class="mark">${ok ? "✓" : "–"}</span><span>${text}</span></div>`;
+    const left = subs.remaining === null ? "" : ` · ${subs.remaining} download${subs.remaining === 1 ? "" : "s"} left today`;
+    return line(true, "Films: YIFY Subtitles, no account needed")
+      + line(subs.key, subs.key ? `Episodes: OpenSubtitles, ${subs.login ? "with your login (the account's limit, 20 a day free)" : "key only (5 downloads a day)"}${left}` : "Episodes: add an OpenSubtitles API key")
+      + (subs.recent.length ? `<div class="mute" style="margin-top:6px">Recent searches</div>` + subs.recent.map(r =>
+        `<div class="line ${r.state === "done" ? "ok" : "opt"}"><span class="mark">${r.state === "done" ? "✓" : r.state === "limit" ? "◷" : "–"}</span>
+        <span>${esc(r.title || "A title")} <span class="detail">${esc(r.message)} · ${new Date(r.at * 1000).toLocaleString([], {weekday: "short", hour: "numeric", minute: "2-digit"})}</span></span></div>`).join("") : "");
+  }
   if (key === "recs") {
     const n = cfg.recs_avoid_genres.length, l = cfg.recs_languages.length;
     return `<div class="line opt"><span class="mark">–</span><span>${n || l ? `${n ? `Avoiding ${cfg.recs_avoid_genres.map(esc).join(", ")}` : ""}${n && l ? "; " : ""}${l ? `only ${cfg.recs_languages.map(k => recsOpts?.languages?.[k] || k).join(", ")}` : ""}` : "No rules"}</span></div>`;
@@ -270,6 +281,8 @@ function bind() {
       if (card === "streaming") body = {token: data.token, region: data.region,
         apps: [...f.querySelectorAll("[name=app]:checked")].map(x => x.value).join(",")};
       if (card === "into") body = intoBody(f);
+      if (card === "subtitles") body = {api_key: data.api_key || "", username: data.username || "",
+        password: data.password || "", forget_login: !!data.forget_login};
       if (card === "recs") body = {avoid_genres: [...f.querySelectorAll("[name=avoid]:checked")].map(x => x.value),
         languages: [...f.querySelectorAll("[name=lang]:checked")].map(x => x.value)};
       if (card === "tvs") body = {
@@ -279,7 +292,7 @@ function bind() {
       const out = await send("PUT", `api/settings/${card}`, body, msg);
       if (out) {
         msg.className = "msg ok";
-        msg.textContent = card === "into" ? `Saved: the jobs apply it (whole catalogue within the hour, On my apps tomorrow, or Run now).${out.live_tuners_changed ? " Live TV asks for your languages now." : ""}` : "Saved.";
+        msg.textContent = card === "subtitles" ? "Saved: OpenSubtitles accepted it. Find CC uses it at once." : card === "into" ? `Saved: the jobs apply it (whole catalogue within the hour, On my apps tomorrow, or Run now).${out.live_tuners_changed ? " Live TV asks for your languages now." : ""}` : "Saved.";
         await load();
       }
     };
@@ -425,6 +438,29 @@ function intoPreview(p) {
 }
 let recsOpts = null;  // genres and languages to choose from (TMDB's own genre list)
 let providers = [], kinds = [];  // the providers set up, and the installed plugins' kinds
+let subs = null;  // CC's Find: whether an OpenSubtitles key and login are saved (never them), and its recent searches
+// Subtitles: Find CC in the player looks for English subtitles. Films need nothing; episodes need an OpenSubtitles
+// API key, kept encrypted in mimir-tv (never shown again).
+function subsForm() {
+  const s = subs || {key: false, login: false};
+  return `<p class="mute">Find CC in the player looks for English subtitles and lines them up with the title's speech.
+    Films need nothing. Episodes (and films YIFY lacks) use OpenSubtitles, which needs a free API key:</p>
+    <ol class="mute" style="margin:0;padding-left:18px;display:grid;gap:4px">
+      <li>Make a free account on <b>opensubtitles.com</b> (not .org: the old site gives no keys), and sign in.</li>
+      <li>Open <a href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener">API consumers</a> (your name, then API consumers).</li>
+      <li>Press <b>New consumer</b>, give it any name, and save. Its notice that this is "not a VIP package" is for
+        people buying downloads in other apps; the key is free and is what mimir-tv needs.</li>
+      <li>Copy its <b>API key</b> and paste it here.</li>
+    </ol>
+    <label>API key ${s.key ? "(saved; empty keeps it)" : ""}<input type="password" name="api_key" autocomplete="off"></label>
+    <p class="mute">Optional: the account's username and password lift the day's downloads from 5 to 20.
+      ${s.login ? "A login is saved; fill these to change it." : ""}</p>
+    <label>Username (not your email: the API takes only the username)<input type="text" name="username" autocomplete="off"></label>
+    <label>Password<input type="password" name="password" autocomplete="off"></label>
+    ${s.login ? `<label class="row"><input type="checkbox" name="forget_login"> Forget the login (key only)</label>` : ""}
+    <p class="mute">Save checks them with OpenSubtitles first (a search, no download used). Everything stays encrypted
+      in mimir-tv and is never shown again.</p>`;
+}
 async function loadProviders() {
   providers = await fetch("api/settings/providers").then(r => r.ok ? r.json() : []).catch(() => []);
   kinds = await fetch("api/settings/providers/kinds").then(r => r.ok ? r.json() : []).catch(() => []);
@@ -433,6 +469,7 @@ async function load() {
   if (!recsOpts) recsOpts = await fetch("api/recs/options").then(r => r.ok ? r.json() : null).catch(() => null);
   await loadProviders();
   into = await fetch("api/settings/into").then(r => r.ok ? r.json() : null).catch(() => null);
+  subs = await fetch("api/settings/subtitles").then(r => r.ok ? r.json() : null).catch(() => null);
   // Never stuck on "Checking…": a settings call that fails or takes too long says so.
   try {
     const r = await fetch("api/settings", {signal: AbortSignal.timeout(20000)});

@@ -1,0 +1,7 @@
+forma mimirtv
+
+icons
+  // Closed captions (assets/icons): the CC badge when a title has subtitles; the badge with a down arrow when they
+  // can be fetched (not a plain download arrow, which would read as downloading the video). Drawn alike everywhere.
+  icon.cc = icon(svg "icons/cc.svg")
+  icon.ccget = icon(svg "icons/cc-get.svg")
