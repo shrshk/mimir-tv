@@ -997,9 +997,10 @@ component App
                       seekto=seekAt nexttrack=skipToNext
                       playsinline=true currentTime=seekTo durationchange=loaded timeupdate=timed pause=paused
                       ended=ended width="100%" flex=1 min-height=0
-                  // The CC line, over the video (Exact's video takes no caption track): above the TV's time bar.
+                  // The CC line, over the video (Exact's video takes no caption track). On the TV it sits where subtitles
+                  // do, near the foot (user, 2026-12-08); remote.js lifts it over the time bar while the bar shows.
                   if cueText != ""
-                    row position="absolute" left=0 right=0 bottom=(tv ? 110 : 128) justify-content="center"
+                    row position="absolute" left=0 right=0 bottom=(tv ? 44 : 128) justify-content="center"
                       pointer-events="none" padding="0 24px"
                       // exact-accept lower-colour-one-scheme
                       text cueText testId="cc-line" color="#ffffff" background-color="rgba(0, 0, 0, 0.65)"

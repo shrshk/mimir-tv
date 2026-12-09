@@ -174,7 +174,16 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         if (failed) {
             finish();
-        } else if (web.canGoBack()) {
+            return;
+        }
+        // The page first (remote.js): with the player's time bar up, Back closes the bar, not the player.
+        web.evaluateJavascript("!!(window.__mimirBack && window.__mimirBack())", taken -> {
+            if (!"true".equals(taken)) back();
+        });
+    }
+
+    private void back() {
+        if (web.canGoBack()) {
             web.goBack();
         } else {
             // A page opened with nothing behind it (a phone's Play on TV): Back goes Home; at Home it closes.

@@ -8,7 +8,8 @@
 // 2. The player. A web video's controls can't be reached with a remote, so while a video is on screen: OK plays and
 //    pauses, Left goes back 15 seconds and Right forward 30 (the app's skip lengths), Up and Down show where it is.
 //    Up also shows and focuses CC (the app's cc-tv button, when the title has subtitles): OK picks the next choice,
-//    Down goes back to the video. The remote's media keys come from MainActivity (window.__mimirMedia).
+//    Down goes back to the video. Back with the bar up closes the bar, not the player (window.__mimirBack). The
+//    remote's media keys come from MainActivity (window.__mimirMedia).
 // 3. Loading. While a video loads, seeks or waits for more, a spinner fades in over it (after a moment, so a quick
 //    load shows nothing). The WebView's grey play button is gone in MainActivity (an empty default poster).
 (function () {
@@ -69,7 +70,10 @@
   var style = document.createElement('style');
   style.textContent = 'video::-webkit-media-controls { display: none !important; }'
     + ' [data-testid="cc-tv"] { opacity: 0; transition: opacity .3s; }'
-    + ' body.mimir-bar [data-testid="cc-tv"], [data-testid="cc-tv"]:focus-within { opacity: 1; }';
+    + ' body.mimir-bar [data-testid="cc-tv"], [data-testid="cc-tv"]:focus-within { opacity: 1; }'
+    // The CC line sits near the foot; while the time bar shows, it moves up over the bar, and back down after.
+    + ' [data-testid="cc-line"] { transition: transform .3s; }'
+    + ' body.mimir-bar [data-testid="cc-line"] { transform: translateY(-72px); }';
   document.head.appendChild(style);
 
   var bar, hide;
@@ -93,6 +97,18 @@
       else { bar.style.opacity = '0'; document.body.classList.remove('mimir-bar'); }
     }, 3000);
   }
+
+  // The remote's Back (MainActivity asks here first): with the time bar up it closes the bar (and leaves CC), not
+  // the player; a second Back leaves the player (user, 2026-12-08). true: Back was used here.
+  window.__mimirBack = function () {
+    if (!bar || !document.body.classList.contains('mimir-bar')) return false;
+    clearTimeout(hide);
+    bar.style.opacity = '0';
+    document.body.classList.remove('mimir-bar');
+    var b = cc();
+    if (b && b === document.activeElement) b.blur();
+    return true;
+  };
 
   // The TV's CC button (app.contract's cc-tv), while the title has subtitles.
   function cc() {
