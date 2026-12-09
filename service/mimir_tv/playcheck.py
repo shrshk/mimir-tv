@@ -37,9 +37,7 @@ class Player:
     def play(self, url: str) -> tuple[bool, str]:
         """Whether the link played, and Apple's reason when it didn't."""
         try:
-            out = self.run(
-                [str(self.built()), url, str(SECONDS)], capture_output=True, text=True, timeout=SECONDS + 60
-            )
+            out = self.run([str(self.built()), url, str(SECONDS)], capture_output=True, text=True, timeout=SECONDS + 60)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
             return False, f"the check couldn't run ({type(e).__name__})"
         last = (out.stdout.strip().splitlines() or [""])[-1]

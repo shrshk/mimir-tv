@@ -48,3 +48,11 @@ def test_older_language_settings_load_under_todays_names_and_leave_the_file_on_t
     saved = json.loads((tmp_path / "settings.json").read_text())
     assert saved == {"library_languages": ["Hindi"], "wholphin_rows": False, "mirror_episodes": 5}
     assert settings.load(tmp_path / "none")["library_languages"] == []
+
+
+def test_every_setting_has_its_place_and_its_words():
+    from mimir_tv.settings import GROUPS, SETTINGS
+
+    assert len({s.key for s in SETTINGS}) == len(SETTINGS)  # each named once
+    for s in SETTINGS:
+        assert s.group in GROUPS and s.tier in ("house", "advanced") and len(s.text) > 10, s.key

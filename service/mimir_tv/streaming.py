@@ -24,7 +24,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from mimir_tv.tv import Tvs, TvError, aimed, tv_address
+from mimir_tv.tv import TvError, Tvs, aimed, tv_address
 
 API = "https://api.themoviedb.org/3"
 # The app's own link for a title (TMDB has none): JustWatch's listing, matched to the title by its TMDB id. An
@@ -50,7 +50,10 @@ LOOKUPS = 8  # the first 8 movies and shows of a search are looked up; the rest 
 FULL_MIN_VOTES = 5  # an app's whole catalogue (On my apps) leaves out titles with fewer votes
 MAX_DISCOVER_PAGES = 500  # TMDB serves no page after 500
 TRENDING = 20  # Home's row: the week's top 20, of which those on the house's apps show
-CATEGORIES = ("flatrate", "free", "ads")  # subscriptions and free; renting and buying are left out
+CATEGORIES = ("flatrate", "free", "ads")
+PAID = (
+    "flatrate",
+)  # the subscription alone (Settings: streaming_free_and_ads off)  # subscriptions and free; renting and buying are left out
 
 
 @dataclass(frozen=True)
@@ -125,9 +128,9 @@ class StreamingError(Exception):
     pass
 
 
-def apps_for(providers: dict, apps: list[App]) -> list[App]:
-    """The house's apps among one country's providers of a title, in the house's order."""
-    names = {p["provider_name"].strip().lower() for c in CATEGORIES for p in providers.get(c, [])}
+def apps_for(providers: dict, apps: list[App], kinds: tuple[str, ...] = CATEGORIES) -> list[App]:
+    """The house's apps among one country's providers of a title, in the house's order. kinds: which offers count."""
+    names = {p["provider_name"].strip().lower() for c in kinds for p in providers.get(c, [])}
     return [a for a in apps if any(re.search(a.providers, n) for n in names)]
 
 
@@ -152,9 +155,11 @@ class Streaming:
         apps: list[App] = APPS,
         region: str = "US",
         transport: httpx.BaseTransport | None = None,
+        free_and_ads: Callable[[], bool] = lambda: True,
     ):
         self.token = token
         self.apps = apps
+        self.free_and_ads = free_and_ads  # Settings: streaming_free_and_ads, read at each lookup
         self.region = region
         # A Read Access Token is a JWT ("eyJ…"); anything else is a v3 API key
         self.auth = {"headers": {"Authorization": f"Bearer {token}"}} if token.startswith("eyJ") else {}
@@ -259,7 +264,8 @@ class Streaming:
 
     def where(self, kind: str, tmdb_id: int) -> list[App]:
         found = self._get(f"/{kind}/{tmdb_id}/watch/providers")
-        return apps_for(found.get("results", {}).get(self.region, {}), self.apps)
+        kinds = CATEGORIES if self.free_and_ads() else PAID
+        return apps_for(found.get("results", {}).get(self.region, {}), self.apps, kinds)
 
     def search(self, q: str) -> list[dict]:
         """Movies and shows matching q that stream on the house's apps: title, year, kind, poster, overview, apps."""

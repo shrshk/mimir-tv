@@ -7,84 +7,283 @@ the README. The Setup and Settings pages write this file and show what works.
 
 import json
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
-DEFAULTS = {
-    "host": "127.0.0.1",  # 0.0.0.0 to reach mimir-tv from other devices without an https front door
-    "port": 8723,
-    # Phones reach mimir-tv at https://<this Mac's Tailscale name>:<tailnet_port> (tailscale serve, tailnet only),
-    # turned on from Setup or Settings. A port of its own: other apps may serve theirs on the same name.
-    "tailnet_port": 8726,
-    "jellyfin_url": "http://127.0.0.1:8096",
-    "media_root": "~/Documents/media",  # providers' .strm files: <id>/, <id>-movies/, <id>-live/
-    # Names this app is reached by besides addresses, .local and tailnet names, e.g. the one Caddy serves it under
-    # ("tv.home.example.com"); the resolver's name counts too. Any other name is refused (DNS rebinding).
-    "hosts": [],
-    # Libraries no friend ever gets (profiles.py): the gate on the friends' port hides even their posters.
-    "private_libraries": ["Stream Live", "On my apps"],  # add the house's own private ones in settings.json
-    # The cast door (castdoor.py): its public address (Tailscale Funnel on its own randomly named node, e.g.
-    # "https://<random>.<tailnet>.ts.net"; empty: friends cast only to TVs with Tailscale) and its local port.
-    "cast_door": "",
-    "cast_door_port": 8731,
-    # Friends' invites (friends.py): the friends' address (e.g. "https://tv.home.example.com:8920"), where they install
-    # the app (the TestFlight link), and this Mac's Tailscale device id for share invites (made with the API token in
-    # tailscale-api-token beside the Jellyfin key; without it the owner shares the Mac by hand).
-    "friends_address": "",
-    "app_link": "",
-    "tailscale_device": "",
-    "resolver": "",  # where players reach the resolver (Jellyfin's .strm files); http://127.0.0.1:<port> if empty
-    "resolver_port": 8724,
-    # The TVs: [{"name": "Living room", "host": "192.168.1.20", "kind": "android" | "fire"}], the first is the default
-    # (📺 TV opens Jellyfin there over ADB; pair each once on the Settings page). tv_host is the older one-TV form,
-    # read as the first TV.
-    "tvs": [],
-    "phone_app": "swiftfin",  # the Jellyfin app on the house's iPhones: swiftfin or streamyfin (▶ Jellyfin opens it)
-    "tv_host": "",
-    "kodi_url": "",  # e.g. http://192.168.1.20:8080 (Kodi on the TV), with its password in kodi_password_file
-    "kodi_password_file": "",  # "vault:kodi" (Settings saves it there) or an owner-only file
-    # Where titles stream (TMDB, its token in tmdb-token beside the Jellyfin key) is filtered to the apps the house
-    # pays for.
-    "streaming_apps": "",  # e.g. "netflix,prime,peacock" (keys in streaming.APPS); empty: every app
-    "streaming_region": "US",  # the country whose catalogues count
-    # What goes into Jellyfin (Settings > Into Jellyfin). library_languages: the house's languages as the catalogue
-    # names them, in order (e.g. ["Telugu", "Hindi", "English"]; empty: every language). They keep the whole
-    # catalogue (a provider's "mirror": true) to those languages, order Wholphin's home rows and the collections, pick
-    # Live TV's channel groups, and with onapps_languages keep On my apps to titles first made in them.
-    "library_languages": [],
-    # The whole catalogue: the newest N titles of each category (0: all), and each show's latest episodes. Titles
-    # outside go to the Trash, unless added by hand, watched or favourited (mirror.py).
-    "mirror_per_category": 0,
-    "mirror_movies_per_category": None,  # movies' own limit (0: all; None: as mirror_per_category). Movies are cheap
-    # (no page reads, one file each); shows take an hourly batch and episodes each.
-    "mirror_episodes": 10,
-    # Live TV's channel groups beyond the languages (a provider's groups by genre, such as sports, name no language).
-    "live_groups": ["Sports"],
-    # On my apps (onapps.py): on or off, each app's most popular titles, and only those in library_languages.
-    "onapps": True,
-    "onapps_per_app": 3000,
-    "onapps_languages": True,
-    # Wholphin's home rows (wholphin.py), written to the user's Jellyfin profile when library_languages is set, with
-    # a row per TV channel named here (studios).
-    "wholphin_rows": True,
-    "wholphin_channels": [],
-    # Recommendations everywhere (the page and an assistant) leave these out: genre names, and keep only these
-    # original languages (codes like te, hi, en; empty: every language).
-    # Providers (Settings adds them): [{"id", "name", "kind", …}]. kind is m3u or xtream (IPTV, with "server"?,
-    # "tuner_id"?, "listings_id"?) or an installed plugin's kind (catalog.py). Their logins are in the vault, never here.
-    "providers": [],
-    # Nightly backup (D9 step 6) of mimir-tv's and Jellyfin's settings, lists and watch history: the folder (empty: off),
-    # and where this Mac's Jellyfin keeps its data.
-    "backup_dir": "",
-    "jellyfin_data": "~/Library/Application Support/jellyfin",
-    # After each clean backup, the backup folder off-site with rclone (jobkit's backup job): an rclone remote path,
-    # e.g. "backup:mimir-tv" (a crypt remote over B2, S3, …; empty: off), rclone's config file (empty: rclone's
-    # own), and the rclone command (a full path when launchd's PATH lacks it).
-    "offsite": "",
-    "rclone_config": "",
-    "rclone": "rclone",
-    "recs_avoid_genres": [],
-    "recs_languages": [],
-}
+
+@dataclass(frozen=True)
+class Setting:
+    """One setting: its name in settings.json, its default, where it belongs, who sets it, and what it does.
+    tier: "house" (the Settings page) or "advanced" (Settings > Advanced; tuning a house rarely needs)."""
+
+    key: str
+    default: object
+    group: str
+    tier: str
+    text: str
+
+
+SERVER, LANGUAGES, INTO, STREAMING, SUBTITLES, RECS, FRIENDS, DEVICES, PROVIDERS, BACKUPS = (
+    "This Mac",
+    "Languages",
+    "What's in Jellyfin",
+    "Streaming apps",
+    "Subtitles",
+    "Recommendations",
+    "Friends",
+    "TVs and phones",
+    "Providers",
+    "Backups",
+)
+GROUPS = [LANGUAGES, INTO, STREAMING, SUBTITLES, RECS, DEVICES, PROVIDERS, FRIENDS, BACKUPS, SERVER]
+
+# Every setting, in one place: a new one can't be added without its default, its group and its words. The Settings
+# page and docs/settings.md are made from this list (markdown below).
+SETTINGS = [
+    # This Mac
+    Setting(
+        "host",
+        "127.0.0.1",
+        SERVER,
+        "advanced",
+        "0.0.0.0 to reach mimir-tv from other devices without an https front door.",
+    ),
+    Setting("port", 8723, SERVER, "advanced", "mimir-tv's port on this Mac."),
+    Setting(
+        "tailnet_port",
+        8726,
+        SERVER,
+        "advanced",
+        "Phones reach mimir-tv at https://<this Mac's Tailscale name>:<this port> (tailscale serve, tailnet only); a port of its own, as other apps may serve theirs on the same name.",
+    ),
+    Setting("jellyfin_url", "http://127.0.0.1:8096", SERVER, "house", "Where Jellyfin answers."),
+    Setting(
+        "media_root",
+        "~/Documents/media",
+        SERVER,
+        "advanced",
+        "The providers' .strm files: <id>/, <id>-movies/, <id>-live/.",
+    ),
+    Setting(
+        "hosts",
+        [],
+        SERVER,
+        "advanced",
+        "Names this app is reached by besides addresses, .local and tailnet names, e.g. the one Caddy serves it under; the resolver's name counts too. Any other name is refused (DNS rebinding).",
+    ),
+    Setting(
+        "resolver",
+        "",
+        SERVER,
+        "advanced",
+        "Where players reach the resolver (Jellyfin's .strm files): the address the phones and TVs use; http://127.0.0.1:<resolver_port> if empty.",
+    ),
+    Setting("resolver_port", 8724, SERVER, "advanced", "The resolver's port on this Mac."),
+    # Friends
+    Setting(
+        "private_libraries",
+        ["Stream Live", "On my apps"],
+        FRIENDS,
+        "house",
+        "Libraries no friend ever gets: the gate on the friends' port hides even their posters. Add the house's own private ones.",
+    ),
+    Setting(
+        "cast_door",
+        "",
+        FRIENDS,
+        "advanced",
+        "The cast door's public address (Tailscale Funnel on its own randomly named node); empty: friends cast only to TVs with Tailscale.",
+    ),
+    Setting("cast_door_port", 8731, FRIENDS, "advanced", "The cast door's local port."),
+    Setting(
+        "friends_address",
+        "",
+        FRIENDS,
+        "house",
+        "The friends' address (e.g. https://tv.home.example.com:8920) their invites point at.",
+    ),
+    Setting("app_link", "", FRIENDS, "house", "Where friends install the app (the TestFlight link)."),
+    Setting("invite_days", 7, FRIENDS, "house", "How long a friend's invite works."),
+    Setting("session_days", 90, FRIENDS, "house", "How long a friend stays signed in without opening mimir tv."),
+    Setting(
+        "tailscale_device",
+        "",
+        FRIENDS,
+        "advanced",
+        "This Mac's Tailscale device id, for share invites (with the API token in tailscale-api-token beside the Jellyfin key; without it the owner shares the Mac by hand).",
+    ),
+    # TVs and phones
+    Setting(
+        "tvs",
+        [],
+        DEVICES,
+        "house",
+        "The TVs: [{name, host, kind: android | fire}], the first is the default; pair each once on the Settings page.",
+    ),
+    Setting(
+        "phone_app",
+        "swiftfin",
+        DEVICES,
+        "house",
+        "The Jellyfin app on the house's iPhones: swiftfin or streamyfin (▶ Jellyfin opens it).",
+    ),
+    Setting("tv_host", "", DEVICES, "advanced", "The older one-TV form of tvs, read as the first TV."),
+    Setting(
+        "kodi_url",
+        "",
+        DEVICES,
+        "house",
+        "Kodi on the TV, e.g. http://192.168.1.20:8080, with its password in kodi_password_file.",
+    ),
+    Setting(
+        "kodi_password_file", "", DEVICES, "advanced", "vault:kodi (Settings saves it there) or an owner-only file."
+    ),
+    # Streaming apps (TMDB, its token in tmdb-token beside the Jellyfin key)
+    Setting(
+        "streaming_apps",
+        "",
+        STREAMING,
+        "house",
+        "The apps the house pays for, e.g. netflix,prime,peacock (keys in streaming.APPS); empty: every app.",
+    ),
+    Setting("streaming_region", "US", STREAMING, "house", "The country whose catalogues count."),
+    Setting(
+        "streaming_free_and_ads",
+        True,
+        STREAMING,
+        "house",
+        "Count an app's free and ad-supported titles, not only those in its subscription (renting and buying never count).",
+    ),
+    # Subtitles
+    Setting(
+        "cc_languages",
+        ["en"],
+        SUBTITLES,
+        "house",
+        "The languages Find CC looks for, in order. English only for now; empty: Find CC off.",
+    ),
+    Setting(
+        "cc_sources",
+        ["yify", "opensubtitles"],
+        SUBTITLES,
+        "house",
+        "Where Find CC looks: yify (films, no account) and opensubtitles (films and episodes, with the key in Settings).",
+    ),
+    # Languages
+    Setting(
+        "library_languages",
+        [],
+        LANGUAGES,
+        "house",
+        "The house's languages as the catalogue names them, in order (e.g. Telugu, Hindi, English; empty: every language). They keep the whole catalogue to those languages, order Wholphin's home rows and the collections, pick Live TV's channel groups, and (with onapps_languages) keep On my apps to titles first made in them.",
+    ),
+    # What's in Jellyfin
+    Setting(
+        "mirror_per_category",
+        0,
+        INTO,
+        "house",
+        "The whole catalogue: the newest N titles of each category (0: all). Titles outside go to the Trash unless added by hand, watched or favourited.",
+    ),
+    Setting(
+        "mirror_movies_per_category",
+        None,
+        INTO,
+        "house",
+        "Movies' own limit (0: all; empty: as mirror_per_category). Movies are cheap (one file each); shows take an hourly batch and episodes each.",
+    ),
+    Setting("mirror_episodes", 10, INTO, "house", "Each show's latest episodes kept."),
+    Setting(
+        "live_groups",
+        ["Sports"],
+        LANGUAGES,
+        "house",
+        "Live TV's channel groups beyond the languages (a provider's groups by genre, such as sports, name no language).",
+    ),
+    Setting("onapps", True, INTO, "house", "On my apps: each streaming app's most popular titles in Jellyfin."),
+    Setting("onapps_per_app", 3000, INTO, "house", "On my apps: titles per app."),
+    Setting("onapps_languages", True, INTO, "house", "On my apps: only titles first made in the house's languages."),
+    Setting(
+        "onapps_keep_days",
+        14,
+        INTO,
+        "house",
+        "On my apps: how long a title stays after it leaves an app's popular list.",
+    ),
+    Setting(
+        "wholphin_rows",
+        True,
+        INTO,
+        "house",
+        "Wholphin's home rows, written to the user's Jellyfin profile when library_languages is set.",
+    ),
+    Setting("wholphin_channels", [], INTO, "house", "A Wholphin home row per TV channel named here (studios)."),
+    # Providers
+    Setting(
+        "providers",
+        [],
+        PROVIDERS,
+        "house",
+        "The providers (Settings adds them): IPTV (m3u, xtream) or an installed plugin's kind. Their logins are in the vault, never here.",
+    ),
+    # Backups
+    Setting(
+        "backup_dir",
+        "",
+        BACKUPS,
+        "house",
+        "Nightly backup (3:30) of mimir-tv's and Jellyfin's settings, lists and watch history, into this folder (empty: off).",
+    ),
+    Setting("backup_keep", 7, BACKUPS, "house", "How many nightly backups are kept (the oldest go first)."),
+    Setting(
+        "jellyfin_data",
+        "~/Library/Application Support/jellyfin",
+        BACKUPS,
+        "advanced",
+        "Where this Mac's Jellyfin keeps its data.",
+    ),
+    Setting(
+        "offsite",
+        "",
+        BACKUPS,
+        "house",
+        "After each clean backup, the folder off-site with rclone: a remote path, e.g. backup:mimir-tv (a crypt remote; empty: off).",
+    ),
+    Setting("rclone_config", "", BACKUPS, "advanced", "rclone's config file (empty: rclone's own)."),
+    Setting("rclone", "rclone", BACKUPS, "advanced", "The rclone command (a full path when launchd's PATH lacks it)."),
+    # Recommendations
+    Setting(
+        "recs_avoid_genres",
+        [],
+        RECS,
+        "house",
+        "Recommendations everywhere (the page and an assistant) leave out these genres.",
+    ),
+    Setting(
+        "recs_languages",
+        [],
+        RECS,
+        "house",
+        "Recommendations keep only these original languages (codes like te, hi, en; empty: every language).",
+    ),
+]
+DEFAULTS = {s.key: s.default for s in SETTINGS}
+
+
+def markdown() -> str:
+    """docs/settings.md: every setting by group, its default and what it does (python -m mimir_tv.settings)."""
+    out = [
+        "# Settings",
+        "",
+        "Made from settings.py (`python -m mimir_tv.settings > docs/settings.md`). Each is optional;",
+        "MIMIR_TV_<NAME> in the environment overrides the file.",
+        "",
+    ]
+    for group in GROUPS:
+        rows = [s for s in SETTINGS if s.group == group]
+        out += [f"## {group}", "", "| Setting | Default | Who | What it does |", "|---|---|---|---|"]
+        out += [f"| `{s.key}` | `{json.dumps(s.default)}` | {s.tier} | {s.text} |" for s in rows] + [""]
+    return "\n".join(out)
 
 
 def config_dir() -> Path:
@@ -161,3 +360,7 @@ def kodi_password(spec: str, vault=None) -> str:
         return (found or {}).get("password", "")
     path = Path(spec) if spec else None
     return path.read_text().strip() if path and path.exists() else ""
+
+
+if __name__ == "__main__":
+    print(markdown())

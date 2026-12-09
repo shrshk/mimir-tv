@@ -259,20 +259,25 @@ class Jf:
 
     def __init__(self, folder: Path):
         self.folder, self.refreshed = folder, []
+        self.series_ids, self.plain_ids = {"Imdb": "tt0047708"}, {}  # a test changes what Jellyfin knows
 
     def item(self, id_):
         kinds = {
             FILM: ("Movie", {"Imdb": "tt0063350"}),
             SHOW_EP: ("Episode", {}),
-            PLAIN: ("Movie", {}),
-            SERIES: ("Series", {"Imdb": "tt0047708"}),
+            PLAIN: ("Movie", self.plain_ids),
+            SERIES: ("Series", self.series_ids),
         }
         kind, ids = kinds[id_]
         place = {"SeriesId": SERIES, "ParentIndexNumber": 2, "IndexNumber": 5} if kind == "Episode" else {}
         streams = [{"Type": "Audio", "Codec": "aac"}]
         if id_ in self.refreshed and (self.folder / "A Film.en.srt").exists():
             streams.append({"Type": "Subtitle", "IsExternal": True, "Language": "eng", "IsTextSubtitleStream": True})
-        names = {"Name": "A Film"} if kind == "Movie" else {"SeriesName": "A Show"}
+        names = {
+            "Movie": {"Name": "A Film", "ProductionYear": 1968},
+            "Series": {"Name": "A Show (English TV shows)"},  # a library's ending, as Jellyfin kept it
+            "Episode": {"SeriesName": "A Show (English TV shows)"},
+        }[kind]
         return (
             place
             | names
@@ -302,7 +307,7 @@ class Search:
     def __init__(self, found: list[str]):
         self.found, self.asked, self.taken = found, [], 0
 
-    def candidates(self, query):
+    def candidates(self, query, name=""):
         self.asked.append(query)
         for srt_text in self.found:
             self.taken += 1
@@ -472,7 +477,10 @@ def test_finished_searches_are_listed_for_settings_newest_first(tmp_path):
     f, _, _, _ = finder(tmp_path, [], episodes)
     f.start(FILM)
     f.start(SHOW_EP)
-    assert [(r["title"], r["state"]) for r in f.recent()] == [("A Show S2E5", "done"), ("A Film", "done")]
+    assert [(r["title"], r["state"]) for r in f.recent()] == [
+        ("A Show (English TV shows) S2E5", "done"),
+        ("A Film", "done"),
+    ]
 
 
 def test_searches_asked_for_while_one_runs_wait_in_line_and_run_in_order(tmp_path):
@@ -495,6 +503,46 @@ def test_searches_asked_for_while_one_runs_wait_in_line_and_run_in_order(tmp_pat
     assert f.busy == "" and f.start(PLAIN)["state"] == "searching" and len(later) == 2  # free: starts at once
 
 
+def test_a_library_ending_is_not_part_of_a_name():
+    assert S.plain_name("A Made-Up Show (English TV shows)") == "A Made-Up Show"
+    assert S.plain_name("Jhansi · Telugu") == "Jhansi" and S.plain_name("Up") == "Up"
+    assert S.same_name("The Office: US", "the office us") and not S.same_name("The Office", "The Office US")
+
+
+def test_a_search_by_name_downloads_only_the_named_titles_files():
+    found = [
+        {"attributes": {"language": "en", "files": [{"file_id": 1}], "feature_details": {"parent_title": "A Show"}}},
+        {"attributes": {"language": "en", "files": [{"file_id": 2}], "feature_details": {"parent_title": "A Show 2"}}},
+        {"attributes": {"language": "en", "files": [{"file_id": 3}], "feature_details": {"title": "A Show"}}},
+    ]
+    assert S.ranked(found, "a show") == [1, 3]
+    assert S.ranked(found) == [1, 2, 3]  # by id: every result is the title
+
+
+def test_a_show_jellyfin_never_matched_is_found_by_its_tmdb_id_or_by_name(tmp_path):
+    episodes = Search([srt(LINES)])
+    f, jf, _, _ = finder(tmp_path, [], episodes)
+    jf.series_ids = {"Tmdb": "94997"}
+    assert f.start(SHOW_EP)["state"] == "done"
+    jf.series_ids = {}  # no ids at all: by the show's name, without the library's ending
+    f.start(SHOW_EP)
+    assert episodes.asked == [
+        {"parent_tmdb_id": "94997", "season_number": "2", "episode_number": "5"},
+        {"query": "A Show", "type": "episode", "season_number": "2", "episode_number": "5"},
+    ]
+
+
+def test_a_film_without_an_imdb_id_is_found_by_its_tmdb_id_or_its_name_and_year(tmp_path):
+    films = Search([srt(LINES)])
+    f, jf, _, yify = finder(tmp_path, [srt(LINES)], films)
+    jf.plain_ids = {"Tmdb": "12345"}
+    assert f.start(PLAIN)["state"] == "done"
+    jf.plain_ids = {}
+    f.start(PLAIN)
+    assert films.asked == [{"tmdb_id": "12345"}, {"query": "A Film", "type": "movie", "year": "1968"}]
+    assert yify.asked == []  # YIFY knows films by IMDb id only
+
+
 def test_find_says_why_a_title_cant_be_searched(tmp_path):
     f, _, _, search = finder(tmp_path, [srt(LINES)])
     assert f.start(SHOW_EP)["message"] == S.NO_KEY  # episodes need the OpenSubtitles key
@@ -511,3 +559,14 @@ def test_cc_find_routes_start_a_search_and_say_where_it_is(tmp_path):
     assert c.get(f"/api/jf/subtitles/{FILM}/find").json()["state"] == "idle"
     assert c.post(f"/api/jf/subtitles/{FILM}/find").json()["state"] == "done"
     assert c.get(f"/api/jf/subtitles/{FILM}/find").json()["label"] == "English"
+
+
+def test_find_cc_follows_the_houses_languages_and_sources(tmp_path):
+    episodes = Search([srt(LINES)])
+    f, _, _, yify = finder(tmp_path, [srt(LINES)], episodes)
+    f.choices = lambda: {"cc_languages": [], "cc_sources": ["yify", "opensubtitles"]}
+    assert f.start(FILM)["message"] == "Find CC is off: no subtitle language is chosen in Settings."
+    f.choices = lambda: {"cc_languages": ["en"], "cc_sources": ["opensubtitles"]}
+    assert f.start(FILM)["state"] == "done" and yify.asked == [] and episodes.asked == [{"imdb_id": "63350"}]
+    f.choices = lambda: {"cc_languages": ["en"], "cc_sources": ["yify"]}
+    assert f.start(SHOW_EP)["message"] == S.NO_KEY  # episodes need OpenSubtitles

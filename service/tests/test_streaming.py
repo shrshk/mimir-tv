@@ -414,3 +414,13 @@ def test_a_providers_film_gets_its_year_length_and_score_by_its_name(tmp_path):
     assert c.get("/api/streaming/facts", params={"title": "Heat"}).json() == {}
     assert c.get("/api/streaming/facts", params={"title": "Odyssey (2025)"}).json() == {}
     assert Streaming("", tmp_path / "n.db", transport=httpx.MockTransport(tmdb)).facts("Heat (1995)") == {}
+
+
+def test_free_and_ad_supported_titles_count_only_when_the_house_says_so():
+    from mimir_tv.streaming import CATEGORIES, PAID, apps_for
+
+    netflix, tubi = pick("netflix"), pick("tubi")
+    free = providers("Tubi TV", category="ads")["results"]["US"]
+    assert apps_for(free, tubi, CATEGORIES) == tubi
+    assert apps_for(free, tubi, PAID) == []
+    assert apps_for(providers("Netflix")["results"]["US"], netflix, PAID) == netflix

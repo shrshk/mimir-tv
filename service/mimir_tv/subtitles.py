@@ -153,13 +153,30 @@ class Yify:
             raise SubtitleError(f"the subtitle site didn't answer ({type(e).__name__})") from e
 
 
-def ranked(found: list[dict]) -> list[int]:
+NAMED = re.compile(r"\s*(\([^)]*\)|·.*)\s*$")  # a library's ending on a name: " (English TV shows)", " · Telugu"
+
+
+def plain_name(name: str) -> str:
+    """A title as it is known elsewhere: without the library's ending."""
+    return NAMED.sub("", name or "").strip()
+
+
+def same_name(a: str, b: str) -> bool:
+    letters = lambda x: re.sub(r"[^0-9a-z]+", "", (x or "").lower())
+    return bool(letters(a)) and letters(a) == letters(b)
+
+
+def ranked(found: list[dict], name: str = "") -> list[int]:
     """OpenSubtitles' search results → the English files worth trying: people's own (not machine or AI translated,
-    not only the foreign parts), trusted uploaders first, then the most downloaded."""
+    not only the foreign parts), trusted uploaders first, then the most downloaded. name (a search by name): only
+    results for a title of that name (the show's, for an episode), so no download goes on a look-alike."""
     keep = []
     for f in found:
         a = f.get("attributes") or {}
         bad = a.get("machine_translated") or a.get("ai_translated") or a.get("foreign_parts_only")
+        about = a.get("feature_details") or {}
+        if name and not same_name(about.get("parent_title") or about.get("title") or "", name):
+            continue
         if a.get("language") == "en" and not bad and a.get("files"):
             keep.append((not a.get("from_trusted"), -(a.get("download_count") or 0), a["files"][0]["file_id"]))
     return [file_id for *_, file_id in sorted(keep)]
@@ -208,13 +225,14 @@ class OpenSubtitles:
         except httpx.HTTPError as e:
             raise Plain(DOWN) from e
 
-    def candidates(self, query: dict[str, str]) -> Iterator[str]:
-        """English subtitles for query (imdb_id, or parent_imdb_id with season_number and episode_number), best
-        first, downloaded only as they are asked for: each download counts against the day's limit."""
+    def candidates(self, query: dict[str, str], name: str = "") -> Iterator[str]:
+        """English subtitles for query (an IMDb or TMDB id, the show's with season_number and episode_number, or a
+        name), best first, downloaded only as they are asked for: each download counts against the day's limit.
+        name: a search by name keeps only results for that title (ranked)."""
         try:
             # The API answers a redirect unless the query's names are in order.
             r = self._get("/subtitles", sorted({**query, "languages": "en"}.items()))
-            for file_id in ranked(r.json().get("data") or [])[:CANDIDATES]:
+            for file_id in ranked(r.json().get("data") or [], name)[:CANDIDATES]:
                 self.login()
                 auth = {"Authorization": f"Bearer {self.token}"} if self.token else {}
                 d = self.http.post("/download", json={"file_id": file_id}, headers=auth)
@@ -435,9 +453,11 @@ class Finder:
         start: Callable[[Callable[[], None]], None] = lambda run: threading.Thread(target=run, daemon=True).start(),
         wait: float = 20,
         opensubtitles: Callable[[], OpenSubtitles | None] = lambda: None,
+        choices: Callable[[], dict] = lambda: {"cc_languages": ["en"], "cc_sources": ["yify", "opensubtitles"]},
     ):
         self.jf, self.yify, self.tools, self.source, self.begin, self.wait = jf, yify, tools, source, start, wait
         self.opensubtitles = opensubtitles
+        self.choices = choices  # Settings: cc_languages and cc_sources, read at each search
         self.names: dict[str, str] = {}  # each title's name, for Settings' list of recent searches
         self.history: deque[dict] = deque(maxlen=RECENT)
         self.waiting: deque[str] = deque()
@@ -550,29 +570,50 @@ class Finder:
         self.set(item_id, "done", "English subtitles added.", "English")
 
     def search(self, item: dict) -> Iterator[str] | str:
-        """The title's candidate subtitles, best first, or why it can't be searched."""
+        """The title's candidate subtitles, best first, or why it can't be searched. By its IMDb id; else (no key,
+        or Jellyfin never matched it: a show in two libraries whose folder name has an ending) by its TMDB id; else
+        by name, kept to results of that name (2026-12-08: 403 of 1138 shows had no IMDb id). The fit check still
+        decides."""
         kind, ids = item.get("Type"), item.get("ProviderIds") or {}
-        account = self.opensubtitles()
+        chosen = self.choices()
+        if "en" not in chosen["cc_languages"]:
+            return "Find CC is off: no subtitle language is chosen in Settings."
+        sources = chosen["cc_sources"]
+        account = self.opensubtitles() if "opensubtitles" in sources else None
+        yify = self.yify.candidates if "yify" in sources else (lambda imdb: iter(()))
         if kind == "Movie":
             imdb = ids.get("Imdb") or ""
-            if not imdb:
-                return "This film has no IMDb id in Jellyfin, so its subtitles can't be found."
-            later = account.candidates({"imdb_id": imdb_number(imdb)}) if account else iter(())
-            return chain(self.yify.candidates(imdb), later)  # OpenSubtitles is asked only if YIFY has none that fit
+            if imdb:
+                later = account.candidates({"imdb_id": imdb_number(imdb)}) if account else iter(())
+                return chain(yify(imdb), later)  # OpenSubtitles only if YIFY has none that fit
+            if not account:
+                return "This film has no IMDb id in Jellyfin; finding it by name needs an OpenSubtitles API key."
+            if ids.get("Tmdb"):
+                return account.candidates({"tmdb_id": str(ids["Tmdb"])})
+            name = plain_name(item.get("Name") or "")
+            if not name:
+                return "This film has no name or ids in Jellyfin, so its subtitles can't be found."
+            year = {"year": str(item["ProductionYear"])} if item.get("ProductionYear") else {}
+            return account.candidates({"query": name, "type": "movie"} | year, name)
         if kind != "Episode":
             return "Subtitles can be found for films and episodes only."
         if not account:
             return NO_KEY
         series = self.jf.details(item["SeriesId"]) if item.get("SeriesId") else {}
-        show = (series.get("ProviderIds") or {}).get("Imdb") or ""
+        shows = series.get("ProviderIds") or {}
         season, episode = item.get("ParentIndexNumber"), item.get("IndexNumber")
-        if show and season is not None and episode is not None:
-            query = {"parent_imdb_id": imdb_number(show), "season_number": str(season), "episode_number": str(episode)}
-        elif ids.get("Imdb"):
-            query = {"imdb_id": imdb_number(ids["Imdb"])}
-        else:
-            return "This episode has no IMDb ids in Jellyfin, so its subtitles can't be found."
-        return account.candidates(query)
+        numbered = season is not None and episode is not None
+        at = {"season_number": str(season), "episode_number": str(episode)} if numbered else {}
+        if shows.get("Imdb") and numbered:
+            return account.candidates({"parent_imdb_id": imdb_number(shows["Imdb"])} | at)
+        if ids.get("Imdb"):
+            return account.candidates({"imdb_id": imdb_number(ids["Imdb"])})
+        if shows.get("Tmdb") and numbered:
+            return account.candidates({"parent_tmdb_id": str(shows["Tmdb"])} | at)
+        name = plain_name(series.get("Name") or item.get("SeriesName") or "")
+        if name and numbered:
+            return account.candidates({"query": name, "type": "episode"} | at, name)
+        return "This episode has no ids, name or number in Jellyfin, so its subtitles can't be found."
 
     def appeared(self, item_id: str) -> bool:
         """Jellyfin reads the new file a moment after the refresh: wait for its track, so CC can show it."""

@@ -126,7 +126,8 @@ def digest(token: str) -> str:
 
 
 class Sessions:
-    def __init__(self, db: Path):
+    def __init__(self, db: Path, days: Callable[[], int] = lambda: SESSION_DAYS):
+        self.days = days  # how long a friend stays signed in unused (Settings: session_days), read at each check
         self.db = sqlite3.connect(db, check_same_thread=False)
         self.lock = threading.Lock()
         with self.lock, self.db:
@@ -156,7 +157,7 @@ class Sessions:
             ).fetchone()
             if not row:
                 return None
-            if row[4] < time.time() - SESSION_DAYS * 86400:
+            if row[4] < time.time() - self.days() * 86400:
                 self.db.execute("DELETE FROM sessions WHERE hash = ?", (digest(token),))
                 return None
             self.db.execute("UPDATE sessions SET used = ? WHERE hash = ?", (time.time(), digest(token)))

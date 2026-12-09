@@ -1,5 +1,6 @@
 import json
 import secrets
+import time
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -273,3 +274,16 @@ def test_a_new_password_is_shown_once_and_signs_in(setup):
     amy = add(c)
     pw = c.post(f"/api/friends/{amy['id']}/password").json()["password"]
     assert fake.passwords[amy["id"]] == pw and len(pw) >= 12
+
+
+def test_an_invite_works_for_as_many_days_as_the_house_chose(tmp_path, monkeypatch):
+    from mimir_tv import friends
+
+    invites = friends.Invites(tmp_path / "m.db", days=lambda: 2)
+    code, _ = invites.mint("u1")
+    now = time.time()
+    monkeypatch.setattr(friends.time, "time", lambda: now + 1.5 * 86400)
+    assert invites.take(code) == "u1"
+    code, _ = invites.mint("u1")
+    monkeypatch.setattr(friends.time, "time", lambda: now + 4 * 86400)  # minted at 1.5 days: ended at 3.5
+    assert invites.take(code) is None

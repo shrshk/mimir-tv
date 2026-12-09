@@ -22,9 +22,11 @@ listing again (cached), finds the same episode by its key, plays that, and recor
 Links still come only from the source's own listing, so the resolver still cannot be pointed anywhere else. A moved
 season then heals on its first play, without waiting for a job.
 
-**2. One copy of each show.** Adding a show that is already followed under the same name (or the same source page)
+**2. One copy of each show, matched by Jellyfin.** Adding a show that is already followed under the same name (or the same source page)
 offers the one there instead of making "(2)". A check finds existing pairs; it keeps the copy whose links play and
-moves the other to the Trash (after asking, the first time).
+moves the other to the Trash (after asking, the first time). A show folder carries Jellyfin's id tag (`<show> [imdbid-tt…]`, or
+`[tmdbid-…]`), looked up from TMDB when it is written, so Jellyfin matches it whatever the folder's name: 403 of 1138
+shows had no IMDb id on 2026-12-08, and a show in two libraries got a folder name Jellyfin could not match.
 
 **3. Episode keys that never collide.** `write_show` never writes over a file holding a different episode. When the
 source repeats a number, the later one takes the next free number in that season, and the run notes it.
@@ -111,6 +113,11 @@ Mac before anyone watches:
    them (a plain arrow would read as downloading the video); then finding, waiting in line, try again, or today's
    limit. On the TV too: on a title's page, and under each episode's card (Down from it).
 
+10. Titles Jellyfin never matched (user, 2026-12-08: 403 of 1138 shows had no IMDb id; one show in two libraries
+   had a folder named "<show> (English TV shows)"): Find CC asks by the IMDb id, else the TMDB id, else the name
+   (without a library's ending such as " (…)" or " · Telugu") with the season and episode, keeping only results of
+   that name, so no download goes on a look-alike; the fit check still decides.
+
 **Set up in Settings** (user, 2026-12-08; built the same day, subtitle_account.py). Before, the key was a file the
 owner copied onto the Mac (`opensubtitles-key` in the config folder: taken into the vault once, the file to the Trash):
 1. Settings (the admin page) gets a Subtitles card: a field for the OpenSubtitles API key, with steps to make one
@@ -129,6 +136,11 @@ owner copied onto the Mac (`opensubtitles-key` in the config folder: taken into 
 4. Settings shows what CC has done: the last 8 searches and how each ended (kept until mimir-tv restarts).
 5. Built as above, with two changes: Test is part of Save (nothing is kept until OpenSubtitles takes it), and the
    downloads left are what the last download said (OpenSubtitles tells a key-only account nothing until then).
+
+**Later: a notification when Find CC is done** (user, 2026-12-08). A search runs on the server, but a closed or locked
+iPhone app can't hear about it: its ring stays where it was until the app opens again (the page then reads every
+search fresh). A notification ("Subtitles ready: <title>") needs Apple's push service (APNs) for the app, or a local
+alternative (the house's ntfy) for the owner's devices. Titles only to the owner's own devices.
 
 **Open.**
 - A stream's sound comes at the source's pace: a whole film may take minutes, and the link must stay valid that long.
@@ -239,3 +251,24 @@ library's items. Every minute: if the drive is plugged in and not mounted, mount
 read it, restart Colima (decide whether that restart runs unattended or asks first). Drafted as
 `drive-watch.sh` + `dev.mimir.drive-watch.plist`, not installed. Also: find why it drops (sleep? the driver?);
 reformatting to APFS would end it, at the cost of Windows access.
+
+## Access: convenient, without giving up security (as is for now)
+
+**Why** (user, 2026-12-09). The house uses two names for the same mimir-tv: a Wi-Fi name (the TV, the phone app, and
+the video links Jellyfin plays) and a tailnet name, needed only because Settings accept only a device on the tailnet or
+the server Mac itself. So a phone on plain Wi-Fi gets 403 from the app's Admin settings button, and the house's proxy
+now sends that button on to the tailnet name. Not decided yet: the user is thinking it through. The goal is
+convenience without giving up security, for both setups together:
+
+- **The house (server setup).** The owner and the house's own devices: the TV (no Tailscale), phones and laptops at
+  home and away. Who may watch, and who may change settings, back up, or hold the subtitle login and provider keys.
+- **Sharing with friends.** Friends at their own homes: their sign-in, what they see (only what was shared), how they
+  reach the server (today Tailscale node sharing; the redirect-only cast door for Chromecasts is parked since 2026-12-06), and that nothing of the house's shows.
+
+**Options so far.** (a) Keep it as is: network decides (Wi-Fi watches, tailnet changes settings), two names.
+(b) One name; settings ask who you are: an owner sign-in (password set at setup, kept hashed, a session per device,
+the server Mac with no sign-in, failed tries limited, a way back in from the server Mac). (c) One name with split DNS
+(the tailnet address on the owner's devices). The friend door should use the same sign-in model as the owner's, so
+there is one way to sign in, not two.
+
+**Decided for now** (user, 2026-12-09): (a), keep it as is. Revisit after mimir-tv is set up in other homes and shared with friends, when what's convenient and what's safe is clearer from real use.

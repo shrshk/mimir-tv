@@ -57,6 +57,7 @@ def fill(
     now: float | None = None,
     per_app: int = PER_APP,
     languages: list[str] | None = None,
+    keep_days: float = KEEP_FOR / 86400,
 ) -> dict:
     """One refresh: the apps' popular titles (per_app each; languages: only titles first made in these, as codes)
     written or kept, those gone for KEEP_FOR removed. base: mimir-tv's address as the TV reaches it. Returns
@@ -94,7 +95,7 @@ def fill(
         if own:
             client.close()
     for name, s in list(kept.items()):
-        if now - s["seen"] > KEEP_FOR:
+        if now - s["seen"] > keep_days * 86400:
             folder = root / name
             files = (f"{name}.strm", "movie.nfo", "poster.jpg", badges.ORIGINAL, badges.DRAWN)
             for f in (folder / n for n in files):

@@ -27,7 +27,11 @@ class Jf:
         return [{"Id": "a" * 32, "Type": "Episode"}, {"Id": "c" * 32, "Type": "Episode"}]
 
     def resume(self, limit):
-        return [{"Id": "a" * 32, "Type": "Episode"}, {"Id": "d" * 32, "Type": "TvChannel"}, {"Id": "b" * 32, "Type": "Movie"}]
+        return [
+            {"Id": "a" * 32, "Type": "Episode"},
+            {"Id": "d" * 32, "Type": "TvChannel"},
+            {"Id": "b" * 32, "Type": "Movie"},
+        ]
 
 
 def test_the_titles_checked_are_next_up_then_continue_watching_videos_only():
@@ -38,7 +42,10 @@ def test_each_is_played_by_the_iphones_link_at_the_phones_address_and_avcheck_is
     apple = Apple({})
     player = P.Player(tmp_path, run=apple)
     assert P.check(["a" * 32, "b" * 32], "https://lan.example/", player) == "2 of 2 played on Apple's player"
-    assert apple.asked == [f"https://lan.example/api/jf/play/{'a' * 32}?subs=1", f"https://lan.example/api/jf/play/{'b' * 32}?subs=1"]
+    assert apple.asked == [
+        f"https://lan.example/api/jf/play/{'a' * 32}?subs=1",
+        f"https://lan.example/api/jf/play/{'b' * 32}?subs=1",
+    ]
     assert apple.builds == 1
 
 

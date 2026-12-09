@@ -64,7 +64,9 @@ def copy_db(src: Path, dst: Path) -> None:
         source.backup(target)
 
 
-def back_up(data: Path, config: Path, jellyfin: Path | None, dest: Path, today: date | None = None) -> Path:
+def back_up(
+    data: Path, config: Path, jellyfin: Path | None, dest: Path, today: date | None = None, keep: int = KEEP
+) -> Path:
     if not dest.is_dir():
         raise BackupError(f"the backup folder is not reachable ({dest}): is the drive connected?")
     if why := listed_soon(dest)[1]:  # a folder that does not answer would hold the job for good
@@ -100,7 +102,7 @@ def back_up(data: Path, config: Path, jellyfin: Path | None, dest: Path, today: 
                     tar.add(stage / top, arcname=top)
         out = dest / name
         partial.replace(out)
-    for old in sorted(dest.glob("mimir-tv-*.tar.gz"), reverse=True)[KEEP:]:
+    for old in sorted(dest.glob("mimir-tv-*.tar.gz"), reverse=True)[max(1, keep) :]:
         old.unlink()
     return out
 

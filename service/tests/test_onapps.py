@@ -60,7 +60,9 @@ def test_the_apps_popular_titles_become_jellyfin_titles_that_launch_their_app(tm
     s.items = s.items[:1]
     assert onapps.fill(s, root, "https://lan.example", poster, now=2000)["new"] == 0
     assert (root / "Heat (2025)").exists()
-    later = onapps.fill(s, root, "https://lan.example", poster, now=2000 + onapps.KEEP_FOR + 1)
+    # The house keeps titles 3 days after they leave (Settings: onapps_keep_days): 2 days on, still there; 4, gone.
+    assert onapps.fill(s, root, "https://lan.example", poster, now=1000 + 2 * 86400, keep_days=3)["removed"] == 0
+    later = onapps.fill(s, root, "https://lan.example", poster, now=1000 + 4 * 86400, keep_days=3)
     assert later["removed"] == 1 and not (root / "Heat (2025)").exists() and (root / "Lupin (2025)").exists()
 
 

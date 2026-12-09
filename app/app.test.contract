@@ -700,6 +700,33 @@ test "at home, Settings picks another profile, asks a password only when it has 
   expect state me.role == "owner"
   expect tree has "profile-on-u1"
 
+test "the owner's settings open the admin page; a friend's don't offer it"
+  clock data
+  tap "settings"
+  clock settle
+  expect tree has "open-admin"
+  tap "cancel"
+  clock settle
+  tap "settings"
+  clock settle
+  type "server" "http://127.0.0.1:8790/friend"
+  tap "save"
+  clock data
+  type "sign-name" "ana"
+  type "sign-password" "pw"
+  tap "sign-in"
+  clock data
+  tap "settings"
+  clock settle
+  expect tree missing "open-admin"
+
+test "on a TV, settings don't offer the admin page (made for a pointer)"
+  prefer platform tvos
+  clock data
+  tap "settings"
+  clock settle
+  expect tree missing "open-admin"
+
 test "the owner adds a friend, picks their libraries, invites them, makes a password, and removes them"
   clock data
   tap "settings"

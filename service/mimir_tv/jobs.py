@@ -6,11 +6,10 @@ import threading
 from pathlib import Path
 
 import httpx
-
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
 from fastapi.responses import HTMLResponse
 from jobkit import Jobs, page_html
+from pydantic import BaseModel
 
 from mimir_tv import grouping, mirror, onapps, settings, wholphin
 from mimir_tv.catalog import CatalogError, Catalogs, Job
@@ -174,7 +173,14 @@ def on_my_apps(jobs: Jobs, streaming, jf: Jellyfin, media_root: Path, base: str,
             return run.summary
         root = media_root / "apps"
         langs = onapps.codes(cfg["library_languages"]) if cfg["onapps_languages"] else []
-        done = onapps.fill(streaming, root, base, per_app=cfg["onapps_per_app"], languages=langs or None)
+        done = onapps.fill(
+            streaming,
+            root,
+            base,
+            per_app=cfg["onapps_per_app"],
+            languages=langs or None,
+            keep_days=cfg["onapps_keep_days"],
+        )
         lib = next((x for x in jf.libraries() if x["Name"] == onapps.LIBRARY), None)
         if lib is None:
             jf.create_library(onapps.LIBRARY, "movies", [str(root)])

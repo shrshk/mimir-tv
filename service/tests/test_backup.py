@@ -1,7 +1,7 @@
 import sqlite3
+import tarfile
 import threading
 import time
-import tarfile
 from datetime import date
 
 import pytest
@@ -125,10 +125,25 @@ def test_each_clean_backup_goes_off_site_after_it_and_is_checked(tmp_path, monke
     assert last[backup.JOB]["status"] == "ok"
     assert last[backup.OFFSITE]["status"] == "ok" and last[backup.OFFSITE]["summary"].endswith("copy matches")
     assert [p.name for p in (tmp_path / "remote").iterdir()] == [p.name for p in dest.iterdir()]  # today's archive
-    assert [c.split()[0] for c in (tmp_path / "calls").read_text().splitlines()] == ["size", "sync", "check"]  # counted first: nothing to send is never synced
+    assert [c.split()[0] for c in (tmp_path / "calls").read_text().splitlines()] == [
+        "size",
+        "sync",
+        "check",
+    ]  # counted first: nothing to send is never synced
 
 
 def test_a_failed_backup_is_never_synced_off_site(tmp_path, monkeypatch):
     last = nightly_jobs(tmp_path, monkeypatch, tmp_path / "unplugged")
     assert last[backup.JOB]["status"] == "failed"
     assert last[backup.OFFSITE] is None and not (tmp_path / "calls").exists()  # no run, no rclone
+
+
+def test_how_many_backups_are_kept_is_the_houses_choice(tmp_path):
+    data, dest = tmp_path / "data", tmp_path / "backups"
+    dest.mkdir()
+    make_db(data / "mimir-tv.db", ["x"]).close()
+    for day in range(1, 6):
+        backup.back_up(data, tmp_path / "config", None, dest, today=date(2026, 11, day), keep=2)
+    assert [b["name"] for b in backup.listed(dest)] == ["mimir-tv-2026-11-05.tar.gz", "mimir-tv-2026-11-04.tar.gz"]
+    backup.back_up(data, tmp_path / "config", None, dest, today=date(2026, 11, 6), keep=0)
+    assert [b["name"] for b in backup.listed(dest)] == ["mimir-tv-2026-11-06.tar.gz"]  # never none: the new one stays

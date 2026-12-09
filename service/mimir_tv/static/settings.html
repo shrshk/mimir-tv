@@ -473,6 +473,11 @@ async function load() {
   // Never stuck on "Checking…": a settings call that fails or takes too long says so.
   try {
     const r = await fetch("api/settings", {signal: AbortSignal.timeout(20000)});
+    if (r.status === 403) {
+      // Settings only from this Mac or a tailnet device (wizard.allowed): say so, not a bare number.
+      $("#lead").textContent = "Settings open only on this Mac or a device on your tailnet. Turn Tailscale on, then reload.";
+      return;
+    }
     if (!r.ok) throw new Error(`mimir-tv answered ${r.status}`);
     cfg = await r.json();
   } catch (e) {

@@ -472,8 +472,8 @@ def main() -> None:
     # The mimir tv apps on TVs (tvlink.py): Play on TV goes to them first.
     tv_apps = TvLink()
     # Friends' sign-ins (profiles.py) and the owner's admin for their accounts and invites (friends.py).
-    sessions = profiles.Sessions(data / "mimir-tv.db")
-    private = lambda: set(settings.load(config)["private_libraries"])  # noqa: E731
+    sessions = profiles.Sessions(data / "mimir-tv.db", days=lambda: settings.load(config)["session_days"])
+    private = lambda: set(settings.load(config)["private_libraries"])
     # CC's Find for episodes (and films YIFY lacks): the house's OpenSubtitles account, in the vault (Settings ›
     # Subtitles). A key once kept by hand in a file goes into the vault, and the file to the Trash.
     subs_account = Account(vault)
@@ -484,6 +484,7 @@ def main() -> None:
         Tools(FFMPEG),
         lambda item: sound_of(item, lambda link: provider_link(link, port)),
         opensubtitles=subs_account.client,
+        choices=lambda: settings.load(config),
     )
     # My list: the Jellyfin favourites, newest first (when each went on it is kept here).
     routers = [
@@ -516,6 +517,7 @@ def main() -> None:
         data / "mimir-tv.db",
         pick(cfg["streaming_apps"]),
         cfg["streaming_region"],
+        free_and_ads=lambda: settings.load(config)["streaming_free_and_ads"],
     )
 
     def from_tv(request) -> str:
@@ -574,7 +576,7 @@ def main() -> None:
             jf,
             sessions,
             cast_links,
-            Invites(data / "mimir-tv.db"),
+            Invites(data / "mimir-tv.db", days=lambda: settings.load(config)["invite_days"]),
             private,
             address=lambda: settings.load(config)["friends_address"],
             app_link=lambda: settings.load(config)["app_link"],
@@ -739,7 +741,9 @@ def start_provider_jobs(
             print("play check failed:", e)
 
     jobs.define(
-        playcheck.PLAY_CHECK, "Play check: Next up and Continue watching played with Apple's player, as the iPhone", "daily"
+        playcheck.PLAY_CHECK,
+        "Play check: Next up and Continue watching played with Apple's player, as the iPhone",
+        "daily",
     )
     jobs.register(playcheck.PLAY_CHECK, play_check)
     last_play = [0.0]
@@ -784,7 +788,9 @@ def start_backups(jobs: Jobs, data: Path, config: Path) -> None:
             return
         try:
             with jobs.run(backup.JOB) as run:
-                out = backup.back_up(data, config, Path(cfg["jellyfin_data"]), Path(cfg["backup_dir"]))
+                out = backup.back_up(
+                    data, config, Path(cfg["jellyfin_data"]), Path(cfg["backup_dir"]), keep=cfg["backup_keep"]
+                )
                 run.summary = f"{out.name} ({out.stat().st_size // 1024} KB)"
         except (backup.BackupError, OSError, sqlite3.Error, tarfile.TarError) as e:  # recorded as failed by jobkit
             print("backup failed:", e)

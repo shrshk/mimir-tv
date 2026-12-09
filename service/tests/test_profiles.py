@@ -1,16 +1,17 @@
 import json
-import threading
 import sqlite3
+import threading
+import time
 
 import httpx
 import pytest
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
+from mimir_tv import jf_routes
 from mimir_tv.app import create_app
 from mimir_tv.castdoor import CastLinks, door_app
 from mimir_tv.jellyfin import Jellyfin
-from mimir_tv import jf_routes
 from mimir_tv.jf_routes import router
 from mimir_tv.mylist import ListDates
 from mimir_tv.profiles import Profile, Sessions, current
@@ -669,3 +670,15 @@ def test_an_on_my_apps_title_names_the_app_it_opens_in(app):
         assert c.get(f"/api/jf/title?id={STREAM_FILM}").json()["apps"] == []  # a provider's .strm neither
     finally:
         del ITEMS["f" * 32]
+
+
+def test_a_friend_stays_signed_in_unused_for_as_many_days_as_the_house_chose(tmp_path, monkeypatch):
+    from mimir_tv import profiles
+
+    sessions = profiles.Sessions(tmp_path / "m.db", days=lambda: 3)
+    token = sessions.start(profiles.Profile("u1", "Ana", "jf-token", "phone"))
+    now = time.time()
+    monkeypatch.setattr(profiles.time, "time", lambda: now + 2 * 86400)
+    assert sessions.find(token).id == "u1"  # used now: the 3 days start again
+    monkeypatch.setattr(profiles.time, "time", lambda: now + 6 * 86400)
+    assert sessions.find(token) is None

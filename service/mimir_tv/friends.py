@@ -50,7 +50,8 @@ def digest(code: str) -> str:
 class Invites:
     """Join codes, kept hashed in mimir-tv's database, with the Tailscale invite made beside each (to revoke it)."""
 
-    def __init__(self, db: Path):
+    def __init__(self, db: Path, days: Callable[[], int] = lambda: INVITE_DAYS):
+        self.days = days  # how long an invite works (Settings: invite_days), read at each invite
         self.db = sqlite3.connect(db, check_same_thread=False, timeout=10)
         self.lock = threading.Lock()
         with self.lock, self.db:
@@ -67,7 +68,7 @@ class Invites:
             self.db.execute("DELETE FROM invites WHERE user_id = ? OR until < ?", (user_id, time.time()))
             self.db.execute(
                 "INSERT INTO invites VALUES (?, ?, ?, ?)",
-                (digest(code), user_id, time.time() + INVITE_DAYS * 86400, tailscale),
+                (digest(code), user_id, time.time() + self.days() * 86400, tailscale),
             )
         return code, old
 
@@ -345,7 +346,7 @@ def router(
             tailscale=made[1] if made else "I'll send it separately.",
             app=app_link() or "I'll send it separately.",
             join=join,
-            days=INVITE_DAYS,
+            days=invites.days(),
         )
         return {"text": text, "link": join, "tailscale": made[1] if made else ""}
 

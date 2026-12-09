@@ -833,6 +833,8 @@ component App
   // Friends (the owner's, at home).
   action openFriends
     nav = push(nav, path("friends"))
+  action openAdmin
+    openURL(`${base}/settings`)
   action openFriend(id: string)
     removing = ""
     shownPassword = ""
@@ -1150,6 +1152,18 @@ component App
                             image "symbol:forward-chevron" color="-exact-tertiary-label"
                         footer
                           text "Add friends, choose what each one sees, and send them an invite."
+                    // The admin page (mimir-tv's own /settings) in the browser: the owner's, not on the TV (made for a
+                    // pointer, and a TV can't save there). It saves from this Mac or a device on the tailnet.
+                    if owner and not tv
+                      section
+                        header
+                          text "Admin"
+                        row
+                          button press=openAdmin testId="open-admin" flex=1
+                            text "Admin settings" flex=1
+                            image "symbol:forward-chevron" color="-exact-tertiary-label"
+                        footer
+                          text "Languages, what goes into Jellyfin, streaming apps, subtitles, providers, backups and jobs. Changes save from the Mac or a device on your tailnet."
                     if friend
                       section
                         header
