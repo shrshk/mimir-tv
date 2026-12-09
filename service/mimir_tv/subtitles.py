@@ -454,11 +454,11 @@ class Finder:
         start: Callable[[Callable[[], None]], None] = lambda run: threading.Thread(target=run, daemon=True).start(),
         wait: float = 20,
         opensubtitles: Callable[[], OpenSubtitles | None] = lambda: None,
-        choices: Callable[[], dict] = lambda: {"cc_languages": ["en"], "cc_sources": ["yify", "opensubtitles"]},
+        choices: Callable[[], dict] = lambda: {"cc_sources": ["yify", "opensubtitles"]},
     ):
         self.jf, self.yify, self.tools, self.source, self.begin, self.wait = jf, yify, tools, source, start, wait
         self.opensubtitles = opensubtitles
-        self.choices = choices  # Settings: cc_languages and cc_sources, read at each search
+        self.choices = choices  # Settings: cc_sources, read at each search (English is the one language for now)
         self.names: dict[str, str] = {}  # each title's name, for Settings' list of recent searches
         self.history: deque[dict] = deque(maxlen=RECENT)
         self.waiting: deque[str] = deque()
@@ -586,9 +586,9 @@ class Finder:
         decides."""
         kind, ids = item.get("Type"), item.get("ProviderIds") or {}
         chosen = self.choices()
-        if "en" not in chosen["cc_languages"]:
-            return "Find CC is off: no subtitle language is chosen in Settings."
         sources = chosen["cc_sources"]
+        if not sources:
+            return "Find CC is off: no subtitle source is chosen in Settings."
         account = self.opensubtitles() if "opensubtitles" in sources else None
         yify = self.yify.candidates if "yify" in sources else (lambda imdb: iter(()))
         if kind == "Movie":

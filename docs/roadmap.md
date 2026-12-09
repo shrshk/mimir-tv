@@ -146,6 +146,9 @@ alternative (the house's ntfy) for the owner's devices. Titles only to the owner
 - A stream's sound comes at the source's pace: a whole film may take minutes, and the link must stay valid that long.
 - Not done, by choice (user, 2026-12-08): finding subtitles on adding to My list. The button is enough.
 
+**Languages** (user, 2026-12-09). Find CC finds English subtitles only, for now: the cc_languages setting is
+retired (no sources chosen turns Find CC off). Later: other subtitle languages.
+
 ## Profiles for friends, over Tailscale
 
 **Why.** Let a friend watch part of the library from their own home, with their own profile, without seeing the rest.

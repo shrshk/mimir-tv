@@ -562,12 +562,12 @@ def test_cc_find_routes_start_a_search_and_say_where_it_is(tmp_path):
     assert c.get(f"/api/jf/subtitles/{FILM}/find").json()["label"] == "English"
 
 
-def test_find_cc_follows_the_houses_languages_and_sources(tmp_path):
+def test_find_cc_follows_the_houses_sources(tmp_path):
     episodes = Search([srt(LINES)])
     f, _, _, yify = finder(tmp_path, [srt(LINES)], episodes)
-    f.choices = lambda: {"cc_languages": [], "cc_sources": ["yify", "opensubtitles"]}
-    assert f.start(FILM)["message"] == "Find CC is off: no subtitle language is chosen in Settings."
-    f.choices = lambda: {"cc_languages": ["en"], "cc_sources": ["opensubtitles"]}
+    f.choices = lambda: {"cc_sources": []}
+    assert f.start(FILM)["message"] == "Find CC is off: no subtitle source is chosen in Settings."
+    f.choices = lambda: {"cc_sources": ["opensubtitles"]}
     assert f.start(FILM)["state"] == "done" and yify.asked == [] and episodes.asked == [{"imdb_id": "63350"}]
-    f.choices = lambda: {"cc_languages": ["en"], "cc_sources": ["yify"]}
+    f.choices = lambda: {"cc_sources": ["yify"]}
     assert f.start(SHOW_EP)["message"] == S.NO_KEY  # episodes need OpenSubtitles

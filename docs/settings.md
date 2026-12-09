@@ -39,8 +39,7 @@ MIMIR_TV_<NAME> in the environment overrides the file.
 
 | Setting | Default | Who | What it does |
 |---|---|---|---|
-| `cc_languages` | `["en"]` | house | The languages Find CC looks for, in order. English only for now; empty: Find CC off. |
-| `cc_sources` | `["yify", "opensubtitles"]` | house | Where Find CC looks: yify (films, no account) and opensubtitles (films and episodes, with the key in Settings). |
+| `cc_sources` | `["yify", "opensubtitles"]` | house | Where Find CC looks for English subtitles (the one language it finds for now): yify (films, no account) and opensubtitles (films and episodes, with the key in Settings); none: Find CC off. |
 | `cc_sound_pieces` | `6` | advanced | Pieces of a film's sound pulled side by side for Find CC (a stream source sends each connection at its own pace). |
 
 ## Recommendations

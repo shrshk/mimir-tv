@@ -164,18 +164,11 @@ SETTINGS = [
     ),
     # Subtitles
     Setting(
-        "cc_languages",
-        ["en"],
-        SUBTITLES,
-        "house",
-        "The languages Find CC looks for, in order. English only for now; empty: Find CC off.",
-    ),
-    Setting(
         "cc_sources",
         ["yify", "opensubtitles"],
         SUBTITLES,
         "house",
-        "Where Find CC looks: yify (films, no account) and opensubtitles (films and episodes, with the key in Settings).",
+        "Where Find CC looks for English subtitles (the one language it finds for now): yify (films, no account) and opensubtitles (films and episodes, with the key in Settings); none: Find CC off.",
     ),
     Setting(
         "cc_sound_pieces",
@@ -305,12 +298,12 @@ DEFAULTS = {s.key: s.default for s in SETTINGS}
 # Settings read where they are used, so a change applies with no restart: Settings > More settings edits these.
 LIVE = {
     "invite_days", "session_days", "house_tailscale_logins", "onapps_keep_days", "streaming_free_and_ads",
-    "trending_titles", "cc_languages", "cc_sources", "cc_sound_pieces", "backup_keep", "mirror_shows_per_run",
+    "trending_titles", "cc_sources", "cc_sound_pieces", "backup_keep", "mirror_shows_per_run",
     "mirror_rewrite_days", "mirror_posters_per_run", "cast_hours", "alert_after_failures", "play_check_titles",
     "play_check_seconds",
 }  # fmt: skip
 # The values a list setting may hold (None: any short text).
-CHOICES = {"cc_sources": ["yify", "opensubtitles"], "cc_languages": ["en"], "house_tailscale_logins": None}
+CHOICES = {"cc_sources": ["yify", "opensubtitles"], "house_tailscale_logins": None}
 MOST = 100_000
 
 
@@ -373,7 +366,8 @@ def tv_apk_path() -> Path:
 
 # Settings that no longer do anything, dropped on load so a house's older settings.json still starts: cast_door and
 # cast_door_port (the friends' cast door for Chromecasts without Tailscale, removed 2026-12-09).
-RETIRED = {"cast_door", "cast_door_port", "onapps_languages", "recs_languages"}  # the last two: library_languages
+# onapps_languages and recs_languages: library_languages now; cc_languages: Find CC finds English only for now.
+RETIRED = {"cast_door", "cast_door_port", "onapps_languages", "recs_languages", "cc_languages"}
 
 
 def upgrade(found: dict) -> dict:
