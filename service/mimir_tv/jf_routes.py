@@ -40,6 +40,8 @@ ID = r"^[0-9a-f]{32}$"
 # plain name (never "." or ".."): the path arrives decoded, and the client would resolve dots to any other API.
 PART = r"[A-Za-z0-9_-][A-Za-z0-9._-]*"
 PASSABLE = re.compile(rf"Videos/[0-9a-f]{{32}}(/{PART})+|Items/[0-9a-f]{{32}}/Images/{PART}(/[0-9]+)?")
+SUBTITLE_PIECE = re.compile(r"Videos/[0-9a-f]{32}/[0-9a-f]{32}/Subtitles/[0-9]+/stream\.vtt")
+VTT_MAP = re.compile(r"X-TIMESTAMP-MAP=MPEGTS:[0-9]+,")
 PASS_HEADERS = ("content-type", "content-length", "content-range", "accept-ranges", "cache-control", "last-modified")
 # A Chromecast plays what /cast/ serves for a few hours after the phone starts it (the receiver is a page from Google,
 # so it needs CORS); it plays MP4 with H.264 and AAC/MP3 as it is, anything else through Jellyfin's HLS in .ts.
@@ -1144,7 +1146,21 @@ def router(
                 jf.item(path.split("/")[1])
             except JellyfinError as e:
                 raise HTTPException(404) from e
+        if SUBTITLE_PIECE.fullmatch(path) and request.method == "GET":
+            return subtitle_piece(path, request)
         return relay(path, request, CAST_CORS if friend() else None)  # a friend's Chromecast reads HLS cross-site
+
+    def subtitle_piece(path: str, request: Request) -> Response:
+        """One piece of HLS's subtitles, timed to the video's clock. Jellyfin says the lines' 0 is the video's 10 s
+        (MPEGTS:900000), but the copied video it serves the iPhone starts at 0 (-copyts -start_at_zero): each line
+        came 10 s after its words (2026-12-09). The lines' own times are the film's, so 0 is 0."""
+        r = guard(jf.raw, "/" + path, dict(request.query_params), {})
+        try:
+            text = VTT_MAP.sub("X-TIMESTAMP-MAP=MPEGTS:0,", r.read().decode("utf-8", errors="replace"), count=1)
+            out = {k: v for k, v in r.headers.items() if k.lower() in ("content-type", "cache-control")}
+            return Response(text, status_code=r.status_code, headers=out | (CAST_CORS if friend() else {}))
+        finally:
+            r.close()
 
     @api.options("/jf/{path:path}")
     def passthrough_preflight(path: str):

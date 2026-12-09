@@ -132,6 +132,9 @@ def fake(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200, json={"Items": [ITEMS[i] | {"PlaylistItemId": f"entry{n}"} for n, i in enumerate(pl["items"])]}
         )
+    if re.fullmatch(r"/Videos/(\w+)/(\w+)/Subtitles/(\d+)/stream\.vtt", p):  # one piece of HLS's subtitles
+        cue = "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000\n\n00:04:09.698 --> 00:04:11.699\nKneel.\n"
+        return httpx.Response(200, text=cue, headers={"content-type": "text/vtt"})
     m = re.fullmatch(r"/Videos/(\w+)/(\w+)/Subtitles/(\d+)/0/Stream\.js", p)
     if m:  # a subtitle track as timed lines (Jellyfin reads it out of the file, or the file beside it)
         SUBTITLE_FETCHES.append((m[1], m[3]))
@@ -360,6 +363,16 @@ def test_browse_search_and_pick_how_to_play(tmp_path):
     assert src.status_code == 302 and src.headers["location"].startswith(f"/jf/Videos/{MOVIE}/stream?static=true")
     assert "/master.m3u8?" in c.get(f"/api/jf/play/{CLIP}", follow_redirects=False).headers["location"]
     assert c.get(f"/api/jf/play/{HOME}").status_code == 400
+
+
+def test_the_iphones_subtitles_are_timed_to_its_video_clock_not_ten_seconds_late(tmp_path):
+    # 2026-12-09: Jellyfin's HLS subtitles say their 0 is the video's 10 s (MPEGTS:900000), but the copied video it
+    # serves starts at 0 (-copyts -start_at_zero): on the iPhone each line came 10 s after its words.
+    _, c, _ = setup(tmp_path)
+    r = c.get(f"/jf/Videos/{MOVIE}/{MOVIE}/Subtitles/0/stream.vtt", params={"CopyTimestamps": "true"})
+    assert r.status_code == 200 and "X-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000" in r.text
+    assert "00:04:09.698 --> 00:04:11.699\nKneel." in r.text  # the lines' own times as they were
+    assert r.headers["content-type"].startswith("text/vtt")
 
 
 def test_passthrough_streams_ranges_and_keeps_the_key_on_the_server(tmp_path):
