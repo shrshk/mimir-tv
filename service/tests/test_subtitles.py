@@ -498,6 +498,7 @@ def test_searches_asked_for_while_one_runs_wait_in_line_and_run_in_order(tmp_pat
     }
     assert f.start(SHOW_EP)["state"] == "queued" and len(later) == 1  # asked again: still in line, once
     assert sorted((x["id"], x["state"]) for x in f.every()) == sorted([(FILM, "searching"), (SHOW_EP, "queued")])
+    assert [(x["id"], x["state"]) for x in f.active()] == [(FILM, "searching"), (SHOW_EP, "queued")]  # Jobs page
     later[0]()
     assert jf.refreshed == [FILM, SHOW_EP] and [x["state"] for x in f.every()] == ["done", "done"]
     assert f.busy == "" and f.start(PLAIN)["state"] == "searching" and len(later) == 2  # free: starts at once

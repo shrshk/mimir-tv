@@ -355,8 +355,9 @@ class Tools:
     The sound comes in PIECES pulled side by side (a stream source sends each connection at its own pace: one pull of
     a whole film took 239 s on 2026-12-08), then joined; when its length can't be read or a piece fails, in one."""
 
-    def __init__(self, ffmpeg: str, run: Callable = subprocess.run):
+    def __init__(self, ffmpeg: str, run: Callable = subprocess.run, pieces: Callable[[], int] = lambda: PIECES):
         self.ffmpeg, self.run = ffmpeg, run
+        self.pieces = pieces  # Settings: cc_sound_pieces, read at each film
         self.ffprobe = str(Path(ffmpeg).with_name("ffprobe"))
 
     def _pull(self, source: str, wav: Path, start: float = 0, length: float | None = None) -> None:
@@ -379,8 +380,8 @@ class Tools:
     def sound(self, source: str, wav: Path, progress: Callable[[float], None] = lambda done: None) -> None:
         """The film's sound into wav. progress(done) says how much of it is here (0 to 1), about each second."""
         seconds = self.length(source)
-        if seconds > PIECES * 60:
-            plan = pieces(seconds)
+        if seconds > max(1, self.pieces()) * 60:
+            plan = pieces(seconds, max(1, self.pieces()))
             parts = [wav.with_name(f"{wav.stem}.{i}.wav") for i in range(len(plan))]
             try:
                 reports = [x.with_suffix(".progress") for x in parts]
@@ -480,6 +481,15 @@ class Finder:
             self.history.appendleft(
                 {"id": item_id, "title": name, "state": state, "message": message, "at": time.time()}
             )
+
+    def active(self) -> list[dict]:
+        """The searches running or waiting now, the running one first: the Jobs page's On demand part."""
+        live = [
+            {"id": i, "title": self.names.get(i, "")} | s
+            for i, s in self.states.items()
+            if s["state"] in ("searching", "syncing", "queued")
+        ]
+        return sorted(live, key=lambda x: x["state"] == "queued")
 
     def recent(self) -> list[dict]:
         """The last few searches that finished, newest first: what CC has done (Settings › Subtitles)."""

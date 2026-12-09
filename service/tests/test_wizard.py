@@ -4,7 +4,7 @@ import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from mimir_tv import wizard
+from mimir_tv import settings, wizard
 from mimir_tv.vault import Vault
 
 KEY = "jf-key-123"
@@ -336,3 +336,23 @@ def test_phones_reach_it_on_the_macs_tailscale_name_and_the_tv_on_the_home_netwo
     # With a home domain, the TV opens mimir-tv by the resolver's name.
     (config / "settings.json").write_text(json.dumps({"resolver": "https://lan.home.example.com"}))
     assert c.get("/api/settings").json()["tv_url"] == "https://lan.home.example.com"
+
+
+def test_more_settings_change_only_what_applies_at_once_and_only_within_reason(tmp_path):
+    c, *_ = setup(tmp_path)
+    config = tmp_path / "config"
+    lan = TestClient(c.app, client=("192.0.2.30", 5000))
+    assert lan.get("/api/settings/registry").status_code == 403
+    assert lan.put("/api/settings/more", json={"invite_days": 3}).status_code == 403
+    reg = {s["key"]: s for s in c.get("/api/settings/registry").json()}
+    assert reg["invite_days"]["value"] == 7 and reg["cc_sources"]["choices"] == ["yify", "opensubtitles"]
+    assert "port" not in reg and "hosts" not in reg  # what needs a restart stays on its own card
+    change = {"invite_days": 3, "cc_sources": ["yify"], "house_tailscale_logins": [" a@example.org ", ""]}
+    assert c.put("/api/settings/more", json=change | {"streaming_free_and_ads": False}).status_code == 200
+    cfg = settings.load(config)
+    assert (cfg["invite_days"], cfg["cc_sources"], cfg["house_tailscale_logins"]) == (3, ["yify"], ["a@example.org"])
+    assert cfg["streaming_free_and_ads"] is False
+    for bad in [{"port": 9000}, {"invite_days": 0}, {"invite_days": True}, {"cc_sources": ["elsewhere"]},
+                {"streaming_free_and_ads": "no"}, {"house_tailscale_logins": "a@example.org"}]:  # fmt: skip
+        assert c.put("/api/settings/more", json=bad).status_code == 422, bad
+    assert settings.load(config)["invite_days"] == 3  # nothing refused was kept

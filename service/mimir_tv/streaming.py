@@ -156,10 +156,12 @@ class Streaming:
         region: str = "US",
         transport: httpx.BaseTransport | None = None,
         free_and_ads: Callable[[], bool] = lambda: True,
+        trending_size: Callable[[], int] = lambda: TRENDING,
     ):
         self.token = token
         self.apps = apps
         self.free_and_ads = free_and_ads  # Settings: streaming_free_and_ads, read at each lookup
+        self.trending_size = trending_size  # Settings: trending_titles
         self.region = region
         # A Read Access Token is a JWT ("eyJ…"); anything else is a v3 API key
         self.auth = {"headers": {"Authorization": f"Bearer {token}"}} if token.startswith("eyJ") else {}
@@ -417,7 +419,7 @@ class Streaming:
         """This week's most watched movies and shows (TMDB) that stream on the house's apps: Home's row."""
         if not self.ready:
             return []
-        return self._on_apps(self._get("/trending/all/week", language="en-US").get("results", []), TRENDING)
+        return self._on_apps(self._get("/trending/all/week", language="en-US").get("results", []), self.trending_size())
 
     def _on_apps(self, hits: list[dict], lookups: int) -> list[dict]:
         hits = [h for h in hits if h.get("media_type") in ("movie", "tv")][:lookups]

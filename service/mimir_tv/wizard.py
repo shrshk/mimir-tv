@@ -591,6 +591,27 @@ def router(
         settings.save({"backup_dir": str(Path(folder).expanduser()) if folder else ""}, config)
         return {"restart_needed": pending["restart"]}
 
+    @change.get("/api/settings/registry")
+    def registry():
+        """Settings > More settings: every setting that applies with no restart, by group, with its value now."""
+        cfg = settings.load(config)
+        return [
+            {"key": s.key, "group": s.group, "tier": s.tier, "text": s.text, "default": s.default, "value": cfg[s.key]}
+            | ({"choices": settings.CHOICES[s.key]} if settings.CHOICES.get(s.key) else {})
+            for s in settings.SETTINGS
+            if s.key in settings.LIVE
+        ]
+
+    @change.put("/api/settings/more")
+    def set_more(body: dict):
+        """Applies at once: each of these is read where it is used."""
+        try:
+            changes = settings.checked(body)
+        except (ValueError, TypeError) as e:
+            raise HTTPException(422, str(e)) from e
+        settings.save(changes, config)
+        return {"saved": sorted(changes)}
+
     @change.post("/api/settings/restart")
     def restart_now():
         restart()

@@ -23,7 +23,7 @@ class Setting:
     text: str
 
 
-SERVER, LANGUAGES, INTO, STREAMING, SUBTITLES, RECS, FRIENDS, DEVICES, PROVIDERS, BACKUPS = (
+SERVER, LANGUAGES, INTO, STREAMING, SUBTITLES, RECS, FRIENDS, DEVICES, PROVIDERS, BACKUPS, CHECKS = (
     "This Mac",
     "Languages",
     "What's in Jellyfin",
@@ -34,8 +34,9 @@ SERVER, LANGUAGES, INTO, STREAMING, SUBTITLES, RECS, FRIENDS, DEVICES, PROVIDERS
     "TVs and phones",
     "Providers",
     "Backups",
+    "Checks",
 )
-GROUPS = [LANGUAGES, INTO, STREAMING, SUBTITLES, RECS, DEVICES, PROVIDERS, FRIENDS, BACKUPS, SERVER]
+GROUPS = [LANGUAGES, INTO, STREAMING, SUBTITLES, RECS, DEVICES, PROVIDERS, FRIENDS, BACKUPS, CHECKS, SERVER]
 
 # Every setting, in one place: a new one can't be added without its default, its group and its words. The Settings
 # page and docs/settings.md are made from this list (markdown below).
@@ -112,6 +113,7 @@ SETTINGS = [
         "Tailscale logins of the house's other people, let in at the home door like the owner (the account this Mac is signed in with); any other Tailscale account there is refused.",
     ),
     # TVs and phones
+    Setting("cast_hours", 6, DEVICES, "advanced", "Hours a cast's link stays open on the home network."),
     Setting(
         "tvs",
         [],
@@ -153,6 +155,13 @@ SETTINGS = [
         "house",
         "Count an app's free and ad-supported titles, not only those in its subscription (renting and buying never count).",
     ),
+    Setting(
+        "trending_titles",
+        20,
+        STREAMING,
+        "advanced",
+        "Home's trending row: the week's top N, of which those on the house's apps show.",
+    ),
     # Subtitles
     Setting(
         "cc_languages",
@@ -167,6 +176,13 @@ SETTINGS = [
         SUBTITLES,
         "house",
         "Where Find CC looks: yify (films, no account) and opensubtitles (films and episodes, with the key in Settings).",
+    ),
+    Setting(
+        "cc_sound_pieces",
+        6,
+        SUBTITLES,
+        "advanced",
+        "Pieces of a film's sound pulled side by side for Find CC (a stream source sends each connection at its own pace).",
     ),
     # Languages
     Setting(
@@ -192,6 +208,21 @@ SETTINGS = [
         "Movies' own limit (0: all; empty: as mirror_per_category). Movies are cheap (one file each); shows take an hourly batch and episodes each.",
     ),
     Setting("mirror_episodes", 10, INTO, "house", "Each show's latest episodes kept."),
+    Setting(
+        "mirror_shows_per_run",
+        100,
+        INTO,
+        "advanced",
+        "Shows read from a provider each hourly run (page reads stay polite: the first pass over ~2,000 shows takes a day).",
+    ),
+    Setting("mirror_rewrite_days", 7, INTO, "advanced", "Days before a show's episode links are written again."),
+    Setting(
+        "mirror_posters_per_run",
+        1200,
+        INTO,
+        "advanced",
+        "Posters downloaded each run, about 20 a minute (the first pass over ~30,000 titles takes a day).",
+    ),
     Setting(
         "live_groups",
         ["Sports"],
@@ -234,6 +265,16 @@ SETTINGS = [
         "Nightly backup (3:30) of mimir-tv's and Jellyfin's settings, lists and watch history, into this folder (empty: off).",
     ),
     Setting("backup_keep", 7, BACKUPS, "house", "How many nightly backups are kept (the oldest go first)."),
+    # Checks
+    Setting("alert_after_failures", 2, CHECKS, "house", "Failed runs in a row before a job shows an alert."),
+    Setting(
+        "play_check_titles",
+        3,
+        CHECKS,
+        "advanced",
+        "Titles the daily play check plays (Next up first, then Continue watching).",
+    ),
+    Setting("play_check_seconds", 15, CHECKS, "advanced", "Seconds each of them plays in Apple's player."),
     Setting(
         "jellyfin_data",
         "~/Library/Application Support/jellyfin",
@@ -267,6 +308,49 @@ SETTINGS = [
     ),
 ]
 DEFAULTS = {s.key: s.default for s in SETTINGS}
+
+
+# Settings read where they are used, so a change applies with no restart: Settings > More settings edits these.
+LIVE = {
+    "invite_days", "session_days", "house_tailscale_logins", "onapps_keep_days", "streaming_free_and_ads",
+    "trending_titles", "cc_languages", "cc_sources", "cc_sound_pieces", "backup_keep", "mirror_shows_per_run",
+    "mirror_rewrite_days", "mirror_posters_per_run", "cast_hours", "alert_after_failures", "play_check_titles",
+    "play_check_seconds",
+}  # fmt: skip
+# The values a list setting may hold (None: any short text).
+CHOICES = {"cc_sources": ["yify", "opensubtitles"], "cc_languages": ["en"], "house_tailscale_logins": None}
+MOST = 100_000
+
+
+def checked(changes: dict) -> dict:
+    """changes to LIVE settings, each made the type of its default and within reason. ValueError (a setting or value
+    out of reason) or TypeError (a value of the wrong kind) says what's wrong."""
+    out = {}
+    for key, value in changes.items():
+        if key not in LIVE:
+            raise ValueError(f"{key} isn't changed here")
+        default = DEFAULTS[key]
+        if isinstance(default, bool):
+            if not isinstance(value, bool):
+                raise TypeError(f"{key}: on or off")
+            out[key] = value
+        elif isinstance(default, (int, float)):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not 1 <= value <= MOST:
+                raise ValueError(f"{key}: a number from 1 to {MOST}")
+            out[key] = type(default)(value)
+        elif isinstance(default, list):
+            if not isinstance(value, list) or not all(isinstance(x, str) for x in value) or len(value) > 50:
+                raise TypeError(f"{key}: a list of names")
+            items = [x.strip() for x in value if x.strip()]
+            allowed = CHOICES.get(key)
+            if allowed is not None and any(x not in allowed for x in items):
+                raise ValueError(f"{key}: only {', '.join(allowed)}")
+            if any(len(x) > 200 for x in items):
+                raise ValueError(f"{key}: a name is too long")
+            out[key] = list(dict.fromkeys(items))
+        else:  # a LIVE setting of a kind this form has no field for
+            raise TypeError(f"{key} isn't changed here")
+    return out
 
 
 def markdown() -> str:

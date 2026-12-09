@@ -489,7 +489,7 @@ def main() -> None:
     finder = Finder(
         jf,
         Yify(),
-        Tools(FFMPEG),
+        Tools(FFMPEG, pieces=lambda: settings.load(config)["cc_sound_pieces"]),
         lambda item: sound_of(item, lambda link: provider_link(link, port)),
         opensubtitles=subs_account.client,
         choices=lambda: settings.load(config),
@@ -512,6 +512,7 @@ def main() -> None:
             tv_apps=tv_apps,
             open_mimir=lambda host: tvs.get(host).open_mimir_tv(),
             friend_base=lambda: settings.load(config)["friends_address"],
+            cast_hours=lambda: settings.load(config)["cast_hours"],
             finder=finder,
         )
     ]
@@ -524,6 +525,7 @@ def main() -> None:
         pick(cfg["streaming_apps"]),
         cfg["streaming_region"],
         free_and_ads=lambda: settings.load(config)["streaming_free_and_ads"],
+        trending_size=lambda: settings.load(config)["trending_titles"],
     )
 
     def from_tv(request) -> str:
@@ -571,11 +573,15 @@ def main() -> None:
     routers.append(tvmessage_router(Overlay(wake=tv_try(tv.open_overlay) if tv else None), overlay_ready))
     # Each run is recorded in mimir-tv's own database (jobkit); the jobs page reads GET /api/jobs.
     jobs = Jobs(data / "mimir-tv.db", "mimir-tv")
-    routers.append(app_jobs.router(jobs))
+    routers.append(app_jobs.router(jobs, finder.active, finder.recent))
     start_backups(jobs, data, config)
     # What needs a person (the app's Alerts): failing jobs, a media folder mimir-tv cannot use, shows that no longer play.
     health = ShowHealth(data / "mimir-tv.db")
-    routers.append(alerts_router(jobs.report, media_root, health))
+    routers.append(
+        alerts_router(
+            jobs.report, media_root, health, failing_after=lambda: settings.load(config)["alert_after_failures"]
+        )
+    )
     # The owner's admin for friends (the app's Settings > Friends): accounts, libraries, titles, invites.
     routers.append(
         friends_router(
@@ -744,7 +750,10 @@ def start_provider_jobs(
     def play_check():
         try:
             with jobs.run(playcheck.PLAY_CHECK) as run:
-                run.summary = playcheck.check(playcheck.picks(jf), resolver, player)
+                cfg = settings.load(catalogs.config)
+                run.summary = playcheck.check(
+                    playcheck.picks(jf, cfg["play_check_titles"]), resolver, player, cfg["play_check_seconds"]
+                )
         except playcheck.PlayCheckFailed as e:  # recorded as failed, its reason the summary (an alert after two)
             print("play check:", e)
         except JellyfinError as e:

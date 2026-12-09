@@ -1,14 +1,17 @@
 """mimir-tv's scheduled jobs, each run recorded with jobkit in mimir-tv's own database; the jobs page reads
 GET /api/jobs."""
 
+import re
 import sqlite3
 import threading
+from collections.abc import Callable
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import HTMLResponse
-from jobkit import Jobs, page_html
+from fastapi.responses import FileResponse
+from jobkit import Jobs
 from pydantic import BaseModel
 
 from mimir_tv import grouping, mirror, onapps, settings, wholphin
@@ -18,6 +21,7 @@ from mimir_tv.jellyfin import Jellyfin, JellyfinError
 from mimir_tv.strm import refresh_shows, show_posters
 from mimir_tv.wizard import allowed
 
+JOBS_PAGE = Path(__file__).parent / "static" / "jobs.html"
 NEW_EPISODES = "new-episodes"
 WHOLE_CATALOGUE = "whole-catalogue"
 TRASH = Path.home() / ".Trash"  # where titles outside the whole catalogue's limit go (mirror.prune)
@@ -108,6 +112,9 @@ def whole_catalogue(
                 per_category=cap,
                 episodes=cfg["mirror_episodes"],
                 movies_per_category=movie_cap,
+                per_run=cfg["mirror_shows_per_run"],
+                rewrite_days=cfg["mirror_rewrite_days"],
+                posters=cfg["mirror_posters_per_run"],
             )
             removed = {"shows": 0, "movies": 0}
             if langs or cap or movie_cap:
@@ -224,12 +231,65 @@ class Pause(BaseModel):
     paused: bool = True
 
 
-def router(jobs: Jobs) -> APIRouter:
+EVERY = re.compile(r"every (\d+) (hour|day)s?")
+NIGHTLY = re.compile(r"(?:nightly|daily) at (\d{1,2}):(\d{2})")
+
+
+def stamp(iso: str | None) -> datetime | None:
+    try:
+        return datetime.fromisoformat(iso) if iso else None
+    except ValueError:
+        return None
+
+
+def next_run(job: dict, now: datetime) -> str:
+    """When a job should run next, from its schedule's words and its last start (ISO, this Mac's time zone), or ""
+    when it has no clock of its own (paused, or after another job). An estimate: a job "checked hourly" starts at
+    the first hourly check after it is due."""
+    words = (job.get("schedule") or "").lower()
+    if job.get("paused") or not words or "after" in words:
+        return ""
+    local = now.astimezone()
+    if m := NIGHTLY.search(words):
+        at = local.replace(hour=int(m[1]), minute=int(m[2]), second=0, microsecond=0)
+        return (at if at > local else at + timedelta(days=1)).isoformat()
+    m = EVERY.search(words)
+    gap = (
+        timedelta(**{f"{m[2]}s": int(m[1])})
+        if m
+        else timedelta(hours=1)
+        if words.startswith("hourly")
+        else timedelta(days=1)
+        if words.startswith(("daily", "nightly"))
+        else None
+    )
+    if gap is None:
+        return ""
+    last = stamp((job.get("last") or {}).get("started"))
+    due = (last + gap).astimezone() if last else local
+    return max(due, local).isoformat()
+
+
+def described(job: dict, now: datetime) -> dict:
+    """A job as the Jobs page shows it: jobkit's report, plus the last run's length and the next run."""
+    last = job.get("last") or {}
+    began, ended = stamp(last.get("started")), stamp(last.get("finished"))
+    took = round((ended - began).total_seconds()) if began and ended and ended >= began else None
+    return job | {"took_seconds": took, "next_run": next_run(job, now)}
+
+
+def router(jobs: Jobs, on_demand: Callable[[], list[dict]] = list, done: Callable[[], list[dict]] = list) -> APIRouter:
+    """on_demand, done: Find CC's searches running or waiting now, and the last ones that finished."""
     api = APIRouter()
 
     @api.get("/api/jobs")
     def all_jobs():
-        return {"app": "mimir-tv", "jobs": jobs.report()}
+        now = datetime.now().astimezone()
+        return {
+            "app": "mimir-tv",
+            "jobs": [described(j, now) for j in jobs.report()],
+            "on_demand": {"name": "Find CC", "running": on_demand(), "finished": done()[:5]},
+        }
 
     @api.post("/api/jobs/{name}/run", status_code=202, dependencies=[Depends(allowed)])
     def run_now(name: str):
@@ -245,8 +305,9 @@ def router(jobs: Jobs) -> APIRouter:
         except LookupError as e:
             raise HTTPException(404, "no such job") from e
 
-    @api.get("/jobs", response_class=HTMLResponse)
+    @api.get("/jobs")
     def jobs_page():
-        return page_html("mimir-tv")
+        """mimir-tv's own Jobs page: jobkit's, with each run's length, the next run and Find CC's queue."""
+        return FileResponse(JOBS_PAGE, headers={"Cache-Control": "no-cache"})
 
     return api

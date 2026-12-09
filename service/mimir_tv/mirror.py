@@ -26,9 +26,9 @@ import json
 import re
 import shutil
 import time
-from xml.sax.saxutils import escape
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
+from xml.sax.saxutils import escape
 
 import httpx
 
@@ -106,6 +106,8 @@ def mirror(
     per_category: int = 0,
     episodes: int = EPISODES_KEPT,
     movies_per_category: int | None = None,
+    rewrite_days: float = REWRITE_AFTER / 86400,
+    posters: int = POSTERS_PER_RUN,
 ) -> dict[str, int]:
     """One run: every wanted movie not written yet, then up to per_run wanted shows, then details for every written
     title (a batch of posters a run). Returns counts of what was written."""
@@ -146,7 +148,7 @@ def mirror(
         for s in listed
         if s["kind"] == "show"
         and cat.page_key(s["url"]) not in hand_keys
-        and (s["url"] not in shows or now - shows[s["url"]]["at"] > REWRITE_AFTER)
+        and (s["url"] not in shows or now - shows[s["url"]]["at"] > rewrite_days * 86400)
     ]
     due.sort(key=lambda s: shows.get(s["url"], {}).get("at", 0))  # never written first, then the oldest
     for s in due[:per_run]:
@@ -164,7 +166,7 @@ def mirror(
 
     names = {u: r["name"] for u, r in shows.items()} | by_hand
     dubbed = in_several_languages(everything)  # from the whole list, so names stay put as the limit moves
-    budget = [POSTERS_PER_RUN]
+    budget = [posters]
     own = http is None  # a client passed in stays open for its owner
     client = http or httpx.Client(timeout=20, follow_redirects=True)
     try:

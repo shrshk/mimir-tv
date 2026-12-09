@@ -55,3 +55,15 @@ def test_a_title_that_doesnt_play_fails_the_run_with_apples_reason_and_a_short_i
         P.check(["a" * 32, "b" * 32], "https://lan.example", player)
     assert str(e.value) == "1 of 2 didn't play on Apple's player: bbbbbbbb: only 0 s played in 15 s"
     assert P.check([], "https://lan.example", player).startswith("nothing to check")
+
+
+def test_the_house_sets_how_many_titles_and_how_long_each_plays(tmp_path):
+    assert P.picks(Jf(), 2) == ["a" * 32, "c" * 32]
+    seconds: list[str] = []
+    apple = Apple({})
+    player = P.Player(
+        tmp_path,
+        run=lambda cmd, **kw: (seconds.append(cmd[-1]) if cmd[0] != "/usr/bin/xcrun" else None) or apple(cmd, **kw),
+    )
+    P.check(["a" * 32], "https://lan.example/", player, 30)
+    assert seconds == ["30"]

@@ -389,6 +389,7 @@ def router(
     open_mimir: Callable[[str], bool] | None = None,
     friend_base: Callable[[], str] = lambda: "",
     finder: Finder | None = None,
+    cast_hours: Callable[[], float] = lambda: CAST_HOURS,
 ) -> APIRouter:
     """hidden: the providers' own libraries, shown in each provider's section instead of Your library. tvs: the TVs
     in Settings, so a play can name one (open_app and play_app then take its address as tv=). live_roots: the
@@ -1150,7 +1151,7 @@ def router(
 
     @api.post("/api/jf/cast")
     def cast(p: Play, request: Request):
-        """The phone casts: a link on the LAN name (the Chromecast is not on the tailnet), open for CAST_HOURS. A
+        """The phone casts: a link on the LAN name (the Chromecast is not on the tailnet), open for cast_hours. A
         friend's phone gets a link on the friends' address, for a Chromecast that runs Tailscale."""
         if friend():
             return tailnet_cast(p, request)
@@ -1161,7 +1162,7 @@ def router(
         now = time.monotonic()
         for k in [k for k, t in cast_until.items() if t < now]:
             del cast_until[k]
-        cast_until[p.id] = now + CAST_HOURS * 3600
+        cast_until[p.id] = now + cast_hours() * 3600
         path, kind = (
             (live_source(p.id, guard(jf.live_stream, p.id)), "application/x-mpegURL")
             if live

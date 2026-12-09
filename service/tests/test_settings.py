@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from mimir_tv import settings
+from mimir_tv import alerts, jf_routes, mirror, playcheck, settings, streaming, subtitles
 
 
 def test_settings_file_then_environment_over_the_defaults(tmp_path, monkeypatch):
@@ -63,3 +63,22 @@ def test_every_setting_has_its_place_and_its_words():
     assert len({s.key for s in SETTINGS}) == len(SETTINGS)  # each named once
     for s in SETTINGS:
         assert s.group in GROUPS and s.tier in ("house", "advanced") and len(s.text) > 10, s.key
+
+
+def test_the_advanced_settings_default_to_what_the_code_did_before():
+    d = settings.DEFAULTS
+    assert (d["mirror_shows_per_run"], d["mirror_rewrite_days"] * 86400, d["mirror_posters_per_run"]) == (
+        mirror.SHOWS_PER_RUN,
+        mirror.REWRITE_AFTER,
+        mirror.POSTERS_PER_RUN,
+    )
+    assert (d["trending_titles"], d["cast_hours"], d["cc_sound_pieces"]) == (
+        streaming.TRENDING,
+        jf_routes.CAST_HOURS,
+        subtitles.PIECES,
+    )
+    assert (d["alert_after_failures"], d["play_check_titles"], d["play_check_seconds"]) == (
+        alerts.FAILING_AFTER,
+        playcheck.TITLES,
+        playcheck.SECONDS,
+    )

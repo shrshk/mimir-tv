@@ -128,7 +128,43 @@ const CARDS = [
     <label>Resolver address<input type="url" name="resolver" value="${esc(c.resolver)}"></label>
     <label class="row"><input type="checkbox" name="direct" ${c.direct ? "checked" : ""}> mimir-tv listens on the home network too (http, for the TV)</label>
     <label>Jellyfin app on the iPhones (▶ Jellyfin opens it)<select name="phone_app">${[["swiftfin", "Swiftfin"], ["streamyfin", "Streamyfin"]].map(([k, n]) => `<option value="${k}" ${c.phone_app === k ? "selected" : ""}>${n}</option>`).join("")}</select></label>`},
+  {key: "more", title: "More settings", form: () => moreForm()},
 ];
+
+// More settings: every setting that applies with no restart (the registry, settings.LIVE), by group; the advanced
+// ones folded away. A list is typed with commas; a choice list shows its choices.
+let reg = [];
+function moreField(s) {
+  const id = `more-${s.key}`, label = `<span class="mute" style="font-size:12px">${esc(s.key)} · default ${esc(JSON.stringify(s.default))}</span>`;
+  if (typeof s.default === "boolean")
+    return `<label class="row"><input type="checkbox" id="${id}" data-more="${s.key}" ${s.value ? "checked" : ""}> ${esc(s.text)}</label>${label}`;
+  if (typeof s.default === "number")
+    return `<label>${esc(s.text)}<input type="number" min="1" step="${Number.isInteger(s.default) ? 1 : "any"}" id="${id}" data-more="${s.key}" value="${esc(s.value)}"></label>${label}`;
+  if (s.choices)
+    return `<div>${esc(s.text)}<div class="row">${s.choices.map(c => `<label class="row"><input type="checkbox" data-more="${s.key}" data-choice="${esc(c)}" ${s.value.includes(c) ? "checked" : ""}> ${esc(c)}</label>`).join("")}</div>${label}</div>`;
+  return `<label>${esc(s.text)}<input type="text" id="${id}" data-more="${s.key}" value="${esc(s.value.join(", "))}" placeholder="none"></label>${label}`;
+}
+function moreForm() {
+  if (!reg.length) return `<p class="mute">Couldn't read the settings list.</p>`;
+  const groups = [...new Set(reg.map(s => s.group))];
+  return `<p class="mute">Each applies at once, with no restart.</p>` + groups.map(g => {
+    const house = reg.filter(s => s.group === g && s.tier === "house"), adv = reg.filter(s => s.group === g && s.tier === "advanced");
+    return `<h3 style="margin:14px 0 4px;font-size:14px">${esc(g)}</h3>${house.map(moreField).join("")}`
+      + (adv.length ? `<details><summary>Advanced</summary>${adv.map(moreField).join("")}</details>` : "");
+  }).join("");
+}
+function moreBody(f) {
+  const out = {};
+  for (const s of reg) {
+    const els = [...f.querySelectorAll(`[data-more="${s.key}"]`)];
+    if (!els.length) continue;
+    if (typeof s.default === "boolean") out[s.key] = els[0].checked;
+    else if (typeof s.default === "number") out[s.key] = Number(els[0].value);
+    else if (s.choices) out[s.key] = els.filter(e => e.checked).map(e => e.dataset.choice);
+    else out[s.key] = els[0].value.split(",").map(x => x.trim()).filter(Boolean);
+  }
+  return out;
+}
 
 function tvRow(t) {
   const p = cfg.pairing[t.host] || {};
@@ -281,6 +317,7 @@ function bind() {
       if (card === "streaming") body = {token: data.token, region: data.region,
         apps: [...f.querySelectorAll("[name=app]:checked")].map(x => x.value).join(",")};
       if (card === "into") body = intoBody(f);
+      if (card === "more") body = moreBody(f);
       if (card === "subtitles") body = {api_key: data.api_key || "", username: data.username || "",
         password: data.password || "", forget_login: !!data.forget_login};
       if (card === "recs") body = {avoid_genres: [...f.querySelectorAll("[name=avoid]:checked")].map(x => x.value),
@@ -292,7 +329,7 @@ function bind() {
       const out = await send("PUT", `api/settings/${card}`, body, msg);
       if (out) {
         msg.className = "msg ok";
-        msg.textContent = card === "subtitles" ? "Saved: OpenSubtitles accepted it. Find CC uses it at once." : card === "into" ? `Saved: the jobs apply it (whole catalogue within the hour, On my apps tomorrow, or Run now).${out.live_tuners_changed ? " Live TV asks for your languages now." : ""}` : "Saved.";
+        msg.textContent = card === "subtitles" ? "Saved: OpenSubtitles accepted it. Find CC uses it at once." : card === "more" ? "Saved: applies at once." : card === "into" ? `Saved: the jobs apply it (whole catalogue within the hour, On my apps tomorrow, or Run now).${out.live_tuners_changed ? " Live TV asks for your languages now." : ""}` : "Saved.";
         await load();
       }
     };
@@ -466,6 +503,7 @@ async function loadProviders() {
   kinds = await fetch("api/settings/providers/kinds").then(r => r.ok ? r.json() : []).catch(() => []);
 }
 async function load() {
+  reg = await fetch("api/settings/registry").then(r => r.ok ? r.json() : []).catch(() => []);
   if (!recsOpts) recsOpts = await fetch("api/recs/options").then(r => r.ok ? r.json() : null).catch(() => null);
   await loadProviders();
   into = await fetch("api/settings/into").then(r => r.ok ? r.json() : null).catch(() => null);

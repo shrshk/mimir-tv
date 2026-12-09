@@ -32,12 +32,12 @@ def show(root, title, links):
     (root / FOLLOWED).write_text(json.dumps(shows | {title: f"https://src.example/{title}"}))
 
 
-def client(tmp_path, report, media=None):
+def client(tmp_path, report, media=None, after=2):
     health = ShowHealth(tmp_path / "m.db")
     media = media or tmp_path / "media"
     media.mkdir(exist_ok=True)
     app = FastAPI()
-    app.include_router(router(lambda: report, media, health))
+    app.include_router(router(lambda: report, media, health, failing_after=lambda: after))
     return TestClient(app), health
 
 
@@ -124,3 +124,9 @@ def test_a_shows_folder_macos_blocks_fails_the_check(tmp_path):
             check_shows([("p1", root)], ShowHealth(tmp_path / "m.db"), lambda url: True)
     finally:
         root.chmod(0o700)
+
+
+def test_the_house_sets_how_many_failed_runs_make_an_alert(tmp_path):
+    report = [job("backup", "Backup: settings", 2, "disk full"), job("p1-guide", "Guide: listings", 3, "boom")]
+    c, _ = client(tmp_path, report, after=3)
+    assert [a["id"] for a in c.get("/api/alerts").json()["alerts"]] == ["job:p1-guide"]

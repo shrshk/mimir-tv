@@ -17,6 +17,9 @@ MIMIR_TV_<NAME> in the environment overrides the file.
 | `mirror_per_category` | `0` | house | The whole catalogue: the newest N titles of each category (0: all). Titles outside go to the Trash unless added by hand, watched or favourited. |
 | `mirror_movies_per_category` | `null` | house | Movies' own limit (0: all; empty: as mirror_per_category). Movies are cheap (one file each); shows take an hourly batch and episodes each. |
 | `mirror_episodes` | `10` | house | Each show's latest episodes kept. |
+| `mirror_shows_per_run` | `100` | advanced | Shows read from a provider each hourly run (page reads stay polite: the first pass over ~2,000 shows takes a day). |
+| `mirror_rewrite_days` | `7` | advanced | Days before a show's episode links are written again. |
+| `mirror_posters_per_run` | `1200` | advanced | Posters downloaded each run, about 20 a minute (the first pass over ~30,000 titles takes a day). |
 | `onapps` | `true` | house | On my apps: each streaming app's most popular titles in Jellyfin. |
 | `onapps_per_app` | `3000` | house | On my apps: titles per app. |
 | `onapps_languages` | `true` | house | On my apps: only titles first made in the house's languages. |
@@ -31,6 +34,7 @@ MIMIR_TV_<NAME> in the environment overrides the file.
 | `streaming_apps` | `""` | house | The apps the house pays for, e.g. netflix,prime,peacock (keys in streaming.APPS); empty: every app. |
 | `streaming_region` | `"US"` | house | The country whose catalogues count. |
 | `streaming_free_and_ads` | `true` | house | Count an app's free and ad-supported titles, not only those in its subscription (renting and buying never count). |
+| `trending_titles` | `20` | advanced | Home's trending row: the week's top N, of which those on the house's apps show. |
 
 ## Subtitles
 
@@ -38,6 +42,7 @@ MIMIR_TV_<NAME> in the environment overrides the file.
 |---|---|---|---|
 | `cc_languages` | `["en"]` | house | The languages Find CC looks for, in order. English only for now; empty: Find CC off. |
 | `cc_sources` | `["yify", "opensubtitles"]` | house | Where Find CC looks: yify (films, no account) and opensubtitles (films and episodes, with the key in Settings). |
+| `cc_sound_pieces` | `6` | advanced | Pieces of a film's sound pulled side by side for Find CC (a stream source sends each connection at its own pace). |
 
 ## Recommendations
 
@@ -50,6 +55,7 @@ MIMIR_TV_<NAME> in the environment overrides the file.
 
 | Setting | Default | Who | What it does |
 |---|---|---|---|
+| `cast_hours` | `6` | advanced | Hours a cast's link stays open on the home network. |
 | `tvs` | `[]` | house | The TVs: [{name, host, kind: android | fire}], the first is the default; pair each once on the Settings page. |
 | `phone_app` | `"swiftfin"` | house | The Jellyfin app on the house's iPhones: swiftfin or streamyfin (▶ Jellyfin opens it). |
 | `tv_host` | `""` | advanced | The older one-TV form of tvs, read as the first TV. |
@@ -84,6 +90,14 @@ MIMIR_TV_<NAME> in the environment overrides the file.
 | `offsite` | `""` | house | After each clean backup, the folder off-site with rclone: a remote path, e.g. backup:mimir-tv (a crypt remote; empty: off). |
 | `rclone_config` | `""` | advanced | rclone's config file (empty: rclone's own). |
 | `rclone` | `"rclone"` | advanced | The rclone command (a full path when launchd's PATH lacks it). |
+
+## Checks
+
+| Setting | Default | Who | What it does |
+|---|---|---|---|
+| `alert_after_failures` | `2` | house | Failed runs in a row before a job shows an alert. |
+| `play_check_titles` | `3` | advanced | Titles the daily play check plays (Next up first, then Continue watching). |
+| `play_check_seconds` | `15` | advanced | Seconds each of them plays in Apple's player. |
 
 ## This Mac
 

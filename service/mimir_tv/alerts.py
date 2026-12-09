@@ -41,10 +41,10 @@ def plain(error: str) -> str:
     return LINK.sub("<link>", error)[:200]
 
 
-def job_alerts(report: Iterable[dict]) -> list[dict]:
+def job_alerts(report: Iterable[dict], after: int = FAILING_AFTER) -> list[dict]:
     out = []
     for j in report:
-        if j.get("paused") or (j.get("failures_in_a_row") or 0) < FAILING_AFTER:
+        if j.get("paused") or (j.get("failures_in_a_row") or 0) < max(1, after):
             continue
         last = j.get("last") or {}
         out.append(
@@ -177,7 +177,7 @@ def check_shows(
     http = None
     if probe is None:
         http = httpx.Client(timeout=20, follow_redirects=True)
-        probe = lambda url: plays(url, http)  # noqa: E731
+        probe = lambda url: plays(url, http)
     dead = 0
     try:
         for pid, root in providers:
@@ -195,13 +195,19 @@ def check_shows(
     return dead
 
 
-def router(report: Callable[[], list[dict]], media_root: Path, health: ShowHealth) -> APIRouter:
+def router(
+    report: Callable[[], list[dict]],
+    media_root: Path,
+    health: ShowHealth,
+    failing_after: Callable[[], int] = lambda: FAILING_AFTER,
+) -> APIRouter:
+    """failing_after: failed runs in a row before a job's alert (Settings: alert_after_failures)."""
     api = APIRouter()
     dismissed = Dismissed(health.db)
 
     def current() -> list[dict]:
         media = media_alert(media_root)
-        return ([media] if media else []) + job_alerts(report()) + health.alerts()
+        return ([media] if media else []) + job_alerts(report(), failing_after()) + health.alerts()
 
     @api.get("/api/alerts")
     def alerts():
