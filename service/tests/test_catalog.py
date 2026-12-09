@@ -540,6 +540,7 @@ def test_settings_add_a_plugin_provider_after_checking_its_login(tmp_path, plugi
     assert api.get("/api/settings/providers").json() == [
         {"id": pid, "name": "Mine", "kind": "fakecat", "guide": False, "label": "Fake catalogue"}
         | {"info": [{"label": "Playlist", "value": "https://lan.example/fake.m3u"}]}  # the plugin's own lines
+        | {"choices": []}  # it has no choices
     ]
     # A path of the plugin's own: its links go through the resolver; core's routes and 404s are unchanged.
     feed = api.get("/fake.m3u").text
@@ -559,6 +560,68 @@ def test_settings_add_a_plugin_provider_after_checking_its_login(tmp_path, plugi
     assert catalogs.all() == [] and vault.get(f"provider:{pid}") is None
     other = api.post("/api/settings/providers", json=with_player).json()["id"]  # switched: the other one now
     assert vault.get(f"provider:{other}") == {"user": "me", "password": "s3cret-login", "player": "plugin.video.x"}
+
+
+class ChoosyPlugin(Plugin):
+    choices = [
+        {"key": "sections", "label": "Sections", "kind": "pick", "default": ["films", "shows"]}
+        | {"options": [{"value": "films", "label": "Films"}, {"value": "shows", "label": "Shows"}]},
+        {"key": "languages", "label": "Languages", "kind": "pick", "default": ["Hindi", "Telugu", "Tamil"]}
+        | {"options": [{"value": v, "label": v} for v in ("Hindi", "Telugu", "Tamil")]}
+        | {"default_from": "library_languages"},
+        {"key": "hours", "label": "Read again every (hours)", "kind": "number", "default": 4, "least": 1, "most": 48},
+        {"key": "kids", "label": "Kids only", "kind": "bool", "default": False},
+    ]
+
+    def make(self, login, data, choices):
+        cat = super().make(login, data)
+        cat.choices = choices
+        return cat
+
+
+def test_a_plugins_choices_show_on_its_card_and_a_change_makes_its_catalogue_again(tmp_path):
+    plugin = ChoosyPlugin()
+    config, data = tmp_path / "config", tmp_path / "data"
+    vault = Vault(tmp_path / "m.db", lambda: b"k" * 32)
+    vault.put("provider:tv1", {"user": "me", "password": "pw"})
+    entry = {"id": "tv1", "name": "My TV", "kind": "fakecat"}
+    settings.save({"providers": [entry], "library_languages": ["Telugu", "English"]}, config)
+    catalogs = Catalogs(config, vault, data, kinds={"fakecat": plugin})
+    providers = Providers(config, vault, lambda: None, 8723, catalogs=catalogs)
+    api = TestClient(create_app(Jellyfin("http://jf", "k"), tmp_path, providers_router(providers, trusted)))
+
+    shown = {c["key"]: c["value"] for c in api.get("/api/settings/providers").json()[0]["choices"]}
+    # The defaults; the languages from the house's library languages (those the plugin knows)
+    assert shown == {"sections": ["films", "shows"], "languages": ["Telugu"], "hours": 4, "kids": False}
+    assert catalogs.get("tv1")[1].choices == shown
+
+    put = lambda body: api.put("/api/settings/providers/tv1/choices", json=body)
+    r = put({"languages": ["Tamil", "Hindi"], "hours": 12, "kids": True})
+    assert r.status_code == 200 and r.json()["languages"] == ["Hindi", "Tamil"]  # kept in the options' order
+    assert catalogs.get("tv1")[1].choices == r.json()  # made again with them, no restart
+    saved = json.loads((config / "settings.json").read_text())["providers"][0]
+    assert saved == entry | {"choices": {"languages": ["Hindi", "Tamil"], "hours": 12, "kids": True}}
+    put({"hours": 4, "kids": False})  # back to the defaults: only what differs is kept
+    assert json.loads((config / "settings.json").read_text())["providers"][0]["choices"] == {
+        "languages": ["Hindi", "Tamil"]
+    }
+
+    for bad in (
+        {"colour": "red"},
+        {"hours": 0},
+        {"hours": 49},
+        {"hours": "6"},
+        {"hours": True},
+        {"kids": 1},
+        {"sections": []},
+        {"sections": ["films", "films"]},
+        {"sections": ["news"]},
+        {"sections": "films"},
+        {"sections": [{"x": 1}]},
+    ):
+        assert put(bad).status_code == 422, bad
+    assert catalogs.get("tv1")[1].choices["hours"] == 4  # nothing bad was kept
+    assert api.put("/api/settings/providers/nope/choices", json={}).status_code == 422
 
 
 def test_without_a_plugin_installed_its_provider_is_left_out(tmp_path, home):

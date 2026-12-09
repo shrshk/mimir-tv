@@ -152,6 +152,22 @@ class Providers:
         except CatalogError:
             return []
 
+    def choices(self, entry: dict) -> list[dict]:
+        """A plugin provider's choices for its card: each spec with its value now ([] for a kind without any)."""
+        plugin = self.catalogs.kinds.get(entry["kind"]) if self.catalogs else None
+        if not getattr(plugin, "choices", None):
+            return []
+        now = self.catalogs.choices(entry)
+        return [c | {"value": now[c["key"]]} for c in plugin.choices]
+
+    def choose(self, pid: str, changes: dict) -> dict:
+        if not self.catalogs:
+            raise ProviderError("no such provider")
+        try:
+            return self.catalogs.choose(pid, changes)
+        except ValueError as e:
+            raise ProviderError(str(e)) from e
+
     def kinds(self) -> list[dict]:
         """What "Add a provider" offers besides M3U and Xtream: each installed plugin."""
         found = self.catalogs.kinds if self.catalogs else {}
@@ -271,6 +287,7 @@ def router(providers: Providers, allowed: Callable) -> APIRouter:
                 "guide": "listings_id" in p,
                 "label": labels.get(p["kind"], ""),
                 "info": providers.info(p["id"]) if trusted else [],
+                "choices": providers.choices(p),
             }
             for p in providers.listed()
         ]
@@ -282,6 +299,11 @@ def router(providers: Providers, allowed: Callable) -> APIRouter:
     @change.post("/api/settings/providers", status_code=201)
     def add(body: NewProvider):
         return call(providers.add, body)
+
+    @change.put("/api/settings/providers/{pid}/choices")
+    def choose(pid: str, body: dict):
+        """The house's choices for a plugin provider (Catalog choices); answers them all, as they are now."""
+        return call(providers.choose, pid, body)
 
     @change.delete("/api/settings/providers/{pid}", status_code=204)
     def remove(pid: str):

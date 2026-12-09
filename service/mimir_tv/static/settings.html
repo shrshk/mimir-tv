@@ -85,7 +85,7 @@ const CARDS = [
       <span>${esc(p.name)} <span class="mute">${p.kind === "xtream" ? "Xtream" : p.kind === "m3u" ? "M3U" : esc(p.label || p.kind)}${p.guide ? " · guide" : ""}</span></span>
       <button type="button" class="ghost" data-rmprov="${esc(p.id)}">Remove</button></div>${(p.info || []).map(i => `<div class="row" style="justify-content:space-between;gap:8px">
       <span class="mute" style="min-width:0;overflow-wrap:anywhere">${esc(i.label)}: <code>${esc(i.value)}</code></span>
-      <button type="button" class="ghost" data-copy="${esc(i.value)}">Copy</button></div>`).join("")}`).join("") || "<span class='mute'>None yet.</span>"}</div>
+      <button type="button" class="ghost" data-copy="${esc(i.value)}">Copy</button></div>`).join("")}${provChoices(p)}`).join("") || "<span class='mute'>None yet.</span>"}</div>
     ${providers.length ? `<p class="mute">One provider for now: the catalogue is organized by it. To switch, remove this one, then add the other.</p>` : `
     <label>Name<input type="text" name="pname" placeholder="Home IPTV" maxlength="60"></label>
     <label>Kind<select name="pkind"><option value="xtream">Xtream Codes (server, username, password)</option><option value="m3u">M3U playlist address</option>${kinds.map(k => `<option value="${esc(k.kind)}">${esc(k.label)}</option>`).join("")}</select></label>
@@ -163,6 +163,28 @@ function moreBody(f) {
     else if (typeof s.default === "number") out[s.key] = Number(els[0].value);
     else if (s.choices) out[s.key] = els.filter(e => e.checked).map(e => e.dataset.choice);
     else out[s.key] = els[0].value.split(",").map(x => x.trim()).filter(Boolean);
+  }
+  return out;
+}
+
+// A plugin provider's own choices (Catalog choices: sections, languages, how often it reads its catalogue …).
+function provChoice(p, c) {
+  const at = `data-pid="${esc(p.id)}" data-pchoice="${esc(c.key)}"`;
+  if (c.kind === "bool") return `<label class="row"><input type="checkbox" ${at} ${c.value ? "checked" : ""}> ${esc(c.label)}</label>`;
+  if (c.kind === "number")
+    return `<label>${esc(c.label)}<input type="number" step="1" min="${esc(c.least ?? 0)}" max="${esc(c.most ?? 100000)}" ${at} value="${esc(c.value)}"></label>`;
+  return `<div>${esc(c.label)}<div class="checks">${c.options.map(o => `<label class="row"><input type="checkbox" ${at} data-opt="${esc(o.value)}" ${c.value.includes(o.value) ? "checked" : ""}> ${esc(o.label)}</label>`).join("")}</div></div>`;
+}
+function provChoices(p) {
+  if (!(p.choices || []).length) return "";
+  return `<details><summary>Its choices</summary><div style="display:grid;gap:10px;margin-top:8px">${p.choices.map(c => provChoice(p, c)).join("")}
+    <div class="row"><button type="button" data-savechoices="${esc(p.id)}">Save its choices</button></div></div></details>`;
+}
+function provChoicesBody(form, p) {
+  const out = {};
+  for (const c of p.choices) {
+    const els = [...form.querySelectorAll(`[data-pid="${CSS.escape(p.id)}"][data-pchoice="${CSS.escape(c.key)}"]`)];
+    out[c.key] = c.kind === "bool" ? els[0].checked : c.kind === "number" ? Number(els[0].value) : els.filter(e => e.checked).map(e => e.dataset.opt);
   }
   return out;
 }
@@ -360,6 +382,13 @@ function bind() {
     const msg = pf.querySelector("[data-msg]");
     pf.querySelectorAll("[data-rmprov]").forEach(b => b.onclick = async () => {
       if (await send("DELETE", "api/settings/providers/" + b.dataset.rmprov, null, msg) !== null) { await loadProviders(); render(); }
+    });
+    pf.querySelectorAll("[data-savechoices]").forEach(b => b.onclick = async () => {
+      const p = providers.find(x => x.id === b.dataset.savechoices);
+      if (!p || !await send("PUT", `api/settings/providers/${encodeURIComponent(p.id)}/choices`, provChoicesBody(pf, p), msg)) return;
+      await loadProviders(); render();
+      const m = document.querySelector("form[data-card=providers] [data-msg]");
+      if (m) { m.className = "msg ok"; m.textContent = "Saved. Home, browsing and search use them now; the whole catalogue follows at its next refresh (Jobs: Run now)."; }
     });
   }
   if (pf && pf.querySelector("#addprov")) {  // the add form shows only while there is no provider (one at a time)

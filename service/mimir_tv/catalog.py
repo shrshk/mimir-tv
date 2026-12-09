@@ -10,6 +10,12 @@ A plugin is a Python package that registers an object under the entry point grou
     make(login, data) -> Catalog
             login() returns the saved login ({key: value}), read from the vault when it is needed;
             data is a folder of its own for caches and indexes.
+    choices optional: the house's choices for it, shown on its Settings card and kept in its provider entry:
+            [{"key", "label", "kind": "pick" | "number" | "bool", "default", ...}]; a pick has "options"
+            ([{"value", "label"}]) and may have "least" (how many at least, default 1); a number has "least" and
+            "most"; "default_from" names a mimir-tv setting whose value (the options it holds) is the default
+            when it has any. A plugin with choices is made with make(login, data, choices): {key: value}, each
+            default filled in. A changed choice makes the catalogue again.
 
 The user adds a provider on the Settings page under a name they pick; that name is what the page shows. Core does
 everything generic with what a Catalog hands it: the routes (/api/p/<provider id>/…), the resolver Jellyfin's .strm
@@ -166,6 +172,30 @@ class Served:
     base: str
 
 
+def checked_choice(spec: dict, value):
+    """The value as kept (a pick in its options' order); raises ValueError when it is not one this choice takes."""
+    name, kind = spec["label"], spec["kind"]
+    if kind == "bool" and not isinstance(value, bool):
+        raise ValueError(f"{name}: on or off")
+    if kind == "number":
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"{name}: a whole number")
+        if not spec.get("least", 0) <= value <= spec.get("most", 100_000):
+            raise ValueError(f"{name}: from {spec.get('least', 0)} to {spec.get('most', 100_000)}")
+    if kind == "pick":
+        known = [o["value"] for o in spec["options"]]
+        if (
+            not isinstance(value, list)
+            or any(not isinstance(v, (str, int)) or v not in known for v in value)
+            or len(set(value)) != len(value)
+        ):
+            raise ValueError(f"{name}: pick from its list")
+        if len(value) < spec.get("least", 1):
+            raise ValueError(f"{name}: pick at least {spec.get('least', 1)}")
+        return [v for v in known if v in value]
+    return value
+
+
 _registered: dict[str, object] = {}
 
 
@@ -224,7 +254,46 @@ class Catalogs:
     def make(self, entry: dict) -> Catalog:
         folder = self.data / "providers" / entry["id"]
         folder.mkdir(parents=True, exist_ok=True)
-        return self.kinds[entry["kind"]].make(self.login(entry["id"]), folder)
+        plugin = self.kinds[entry["kind"]]
+        if getattr(plugin, "choices", None):
+            return plugin.make(self.login(entry["id"]), folder, self.choices(entry))
+        return plugin.make(self.login(entry["id"]), folder)
+
+    def defaults(self, kind: str) -> dict:
+        """A plugin's choices as they are before the house changes any."""
+        cfg = settings.load(self.config)
+        out = {}
+        for c in getattr(self.kinds[kind], "choices", None) or []:
+            out[c["key"]] = c["default"]
+            if c.get("default_from"):
+                known = {o["value"] for o in c["options"]}
+                picked = [v for v in cfg.get(c["default_from"]) or [] if v in known]
+                out[c["key"]] = picked or c["default"]
+        return out
+
+    def choices(self, entry: dict) -> dict:
+        """The provider's choices: its saved ones over the defaults (a key the plugin no longer has is left out)."""
+        out = self.defaults(entry["kind"])
+        return out | {k: v for k, v in (entry.get("choices") or {}).items() if k in out}
+
+    def choose(self, pid: str, changes: dict) -> dict:
+        """Checks and keeps changed choices in the provider's entry (only those that differ from the defaults).
+        Raises ValueError on an unknown key or a value out of bounds."""
+        cfg = settings.load(self.config)
+        entry = next((p for p in cfg["providers"] if p["id"] == pid and p["kind"] in self.kinds), None)
+        if entry is None:
+            raise ValueError("no such provider")
+        specs = {c["key"]: c for c in getattr(self.kinds[entry["kind"]], "choices", None) or []}
+        unknown = [k for k in changes if k not in specs]
+        if unknown:
+            raise ValueError(f"{unknown[0]}: not one of this provider's choices")
+        changes = {k: checked_choice(specs[k], v) for k, v in changes.items()}
+        defaults = self.defaults(entry["kind"])
+        merged = self.choices(entry) | changes
+        kept = {k: v for k, v in merged.items() if v != defaults[k]}
+        changed = {k: v for k, v in entry.items() if k != "choices"} | ({"choices": kept} if kept else {})
+        settings.save({"providers": [changed if p is entry else p for p in cfg["providers"]]}, self.config)
+        return self.choices(changed)
 
     def all(self) -> list[tuple[dict, Catalog]]:
         """(entry, catalog) of every plugin provider, in Settings' order."""
