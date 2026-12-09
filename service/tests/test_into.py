@@ -65,6 +65,9 @@ def test_saving_into_jellyfin_keeps_sports_in_live_tv_next_to_the_languages(tmp_
         def all(self):
             return []
 
+        def followed_names(self, setting):
+            return []
+
     jf = Jellyfin("http://jf", "k", transport=httpx.MockTransport(handler))
     api = FastAPI()
     api.include_router(into.router(tmp_path, NoProviders(), jf, tmp_path / "media", None))

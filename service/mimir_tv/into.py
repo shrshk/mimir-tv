@@ -25,7 +25,8 @@ from mimir_tv.wizard import allowed
 
 
 def offered(catalogs: Catalogs) -> list[str]:
-    """The languages the whole-catalogue providers list, most titles first."""
+    """The languages the whole-catalogue providers list, most titles first; then those a provider's choices follow
+    (its Indian languages, say), so they can be picked before its catalogue is read."""
     count: dict[str, int] = {}
     for _, cat in catalogs.all():
         try:
@@ -34,7 +35,8 @@ def offered(catalogs: Catalogs) -> list[str]:
                     count[x["language"]] = count.get(x["language"], 0) + 1
         except CatalogError:
             continue
-    return sorted(count, key=lambda n: -count[n])
+    listed = sorted(count, key=lambda n: -count[n])
+    return list(dict.fromkeys(listed + catalogs.followed_names("library_languages")))
 
 
 GROUPS = re.compile(r"(?<=[?&])groups=[^&]*")

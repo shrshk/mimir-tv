@@ -170,6 +170,9 @@ function moreBody(f) {
 // A plugin provider's own choices (Catalog choices: sections, languages, how often it reads its catalogue …).
 function provChoice(p, c) {
   const at = `data-pid="${esc(p.id)}" data-pchoice="${esc(c.key)}"`;
+  if (c.follows)  // set where the house sets it (Your languages), not here
+    return `<div>${esc(c.label)}: <b>${esc(c.value.map(v => (c.options.find(o => o.value === v) || {label: v}).label).join(", "))}</b>
+      <div class="mute">From Your languages (Into Jellyfin, above${c.follows === "library_languages" ? "" : ": " + esc(c.follows)}); none there: all of them.</div></div>`;
   if (c.kind === "bool") return `<label class="row"><input type="checkbox" ${at} ${c.value ? "checked" : ""}> ${esc(c.label)}</label>`;
   if (c.kind === "number")
     return `<label>${esc(c.label)}<input type="number" step="1" min="${esc(c.least ?? 0)}" max="${esc(c.most ?? 100000)}" ${at} value="${esc(c.value)}"></label>`;
@@ -182,7 +185,7 @@ function provChoices(p) {
 }
 function provChoicesBody(form, p) {
   const out = {};
-  for (const c of p.choices) {
+  for (const c of p.choices.filter(c => !c.follows)) {
     const els = [...form.querySelectorAll(`[data-pid="${CSS.escape(p.id)}"][data-pchoice="${CSS.escape(c.key)}"]`)];
     out[c.key] = c.kind === "bool" ? els[0].checked : c.kind === "number" ? Number(els[0].value) : els.filter(e => e.checked).map(e => e.dataset.opt);
   }

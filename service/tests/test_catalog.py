@@ -566,9 +566,14 @@ class ChoosyPlugin(Plugin):
     choices = [
         {"key": "sections", "label": "Sections", "kind": "pick", "default": ["films", "shows"]}
         | {"options": [{"value": "films", "label": "Films"}, {"value": "shows", "label": "Shows"}]},
-        {"key": "languages", "label": "Languages", "kind": "pick", "default": ["Hindi", "Telugu", "Tamil"]}
-        | {"options": [{"value": v, "label": v} for v in ("Hindi", "Telugu", "Tamil")]}
-        | {"default_from": "library_languages"},
+        {"key": "languages", "label": "Languages", "kind": "pick", "default": ["Hindi", "Bangla"]}
+        | {
+            "options": [
+                {"value": "Hindi", "label": "Hindi"},
+                {"value": "Bangla", "label": "Bangla", "aliases": ["Bengali"]},
+            ]
+        }
+        | {"follows": "library_languages"},
         {"key": "hours", "label": "Read again every (hours)", "kind": "number", "default": 4, "least": 1, "most": 48},
         {"key": "kids", "label": "Kids only", "kind": "bool", "default": False},
     ]
@@ -585,26 +590,32 @@ def test_a_plugins_choices_show_on_its_card_and_a_change_makes_its_catalogue_aga
     vault = Vault(tmp_path / "m.db", lambda: b"k" * 32)
     vault.put("provider:tv1", {"user": "me", "password": "pw"})
     entry = {"id": "tv1", "name": "My TV", "kind": "fakecat"}
-    settings.save({"providers": [entry], "library_languages": ["Telugu", "English"]}, config)
+    settings.save({"providers": [entry], "library_languages": ["bengali", "English"]}, config)
     catalogs = Catalogs(config, vault, data, kinds={"fakecat": plugin})
     providers = Providers(config, vault, lambda: None, 8723, catalogs=catalogs)
     api = TestClient(create_app(Jellyfin("http://jf", "k"), tmp_path, providers_router(providers, trusted)))
 
     shown = {c["key"]: c["value"] for c in api.get("/api/settings/providers").json()[0]["choices"]}
-    # The defaults; the languages from the house's library languages (those the plugin knows)
-    assert shown == {"sections": ["films", "shows"], "languages": ["Telugu"], "hours": 4, "kids": False}
+    # The defaults; the languages follow the house's own (by name, any case, or an alias), not set on the card
+    assert shown == {"sections": ["films", "shows"], "languages": ["Bangla"], "hours": 4, "kids": False}
     assert catalogs.get("tv1")[1].choices == shown
+    assert catalogs.followed_names("library_languages") == ["Hindi", "Bangla"]  # offered when typing them in
 
     put = lambda body: api.put("/api/settings/providers/tv1/choices", json=body)
-    r = put({"languages": ["Tamil", "Hindi"], "hours": 12, "kids": True})
-    assert r.status_code == 200 and r.json()["languages"] == ["Hindi", "Tamil"]  # kept in the options' order
+    r = put({"sections": ["shows", "films"], "hours": 12, "kids": True})
+    assert r.status_code == 200 and r.json()["sections"] == ["films", "shows"]  # kept in the options' order
     assert catalogs.get("tv1")[1].choices == r.json()  # made again with them, no restart
     saved = json.loads((config / "settings.json").read_text())["providers"][0]
-    assert saved == entry | {"choices": {"languages": ["Hindi", "Tamil"], "hours": 12, "kids": True}}
-    put({"hours": 4, "kids": False})  # back to the defaults: only what differs is kept
-    assert json.loads((config / "settings.json").read_text())["providers"][0]["choices"] == {
-        "languages": ["Hindi", "Tamil"]
-    }
+    assert saved == entry | {"choices": {"hours": 12, "kids": True}}
+    put({"hours": 4, "kids": False})  # back to the defaults: nothing is kept
+    assert json.loads((config / "settings.json").read_text())["providers"][0] == entry
+    assert put({"languages": ["Hindi"]}).status_code == 422  # set as Your languages, not here
+
+    # Your languages changed (setup or Settings): the catalogue is made again with them, no restart
+    settings.save({"library_languages": ["Hindi"]}, config)
+    assert catalogs.get("tv1")[1].choices["languages"] == ["Hindi"]
+    settings.save({"library_languages": []}, config)  # none: the plugin's default
+    assert catalogs.get("tv1")[1].choices["languages"] == ["Hindi", "Bangla"]
 
     for bad in (
         {"colour": "red"},
@@ -618,6 +629,7 @@ def test_a_plugins_choices_show_on_its_card_and_a_change_makes_its_catalogue_aga
         {"sections": ["news"]},
         {"sections": "films"},
         {"sections": [{"x": 1}]},
+        {"languages": ["Hindi"]},
     ):
         assert put(bad).status_code == 422, bad
     assert catalogs.get("tv1")[1].choices["hours"] == 4  # nothing bad was kept

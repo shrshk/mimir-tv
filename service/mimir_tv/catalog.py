@@ -12,10 +12,11 @@ A plugin is a Python package that registers an object under the entry point grou
             data is a folder of its own for caches and indexes.
     choices optional: the house's choices for it, shown on its Settings card and kept in its provider entry:
             [{"key", "label", "kind": "pick" | "number" | "bool", "default", ...}]; a pick has "options"
-            ([{"value", "label"}]) and may have "least" (how many at least, default 1); a number has "least" and
-            "most"; "default_from" names a mimir-tv setting whose value (the options it holds) is the default
-            when it has any. A plugin with choices is made with make(login, data, choices): {key: value}, each
-            default filled in. A changed choice makes the catalogue again.
+            ([{"value", "label", "aliases"?}]) and may have "least" (how many at least, default 1); a number has
+            "least" and "most". A pick with "follows" (a mimir-tv setting, e.g. library_languages) is not set on
+            the card: it is the options that setting names (any case, or an alias), else its default. A plugin
+            with choices is made with make(login, data, choices): {key: value}, each default filled in. A changed
+            choice, or a change to a setting one follows, makes the catalogue again.
 
 The user adds a provider on the Settings page under a name they pick; that name is what the page shows. Core does
 everything generic with what a Catalog hands it: the routes (/api/p/<provider id>/…), the resolver Jellyfin's .strm
@@ -172,6 +173,18 @@ class Served:
     base: str
 
 
+def followed(spec: dict, names: list[str]) -> list:
+    """The options a setting's names pick (value, label or an alias, any case), in the options' order; none: the
+    choice's default."""
+    wanted = {str(n).strip().lower() for n in names or []}
+    picked = [
+        o["value"]
+        for o in spec["options"]
+        if wanted & {str(o["value"]).lower(), o["label"].lower(), *(a.lower() for a in o.get("aliases", []))}
+    ]
+    return picked or spec["default"]
+
+
 def checked_choice(spec: dict, value):
     """The value as kept (a pick in its options' order); raises ValueError when it is not one this choice takes."""
     name, kind = spec["label"], spec["kind"]
@@ -237,6 +250,7 @@ class Catalogs:
         self.config, self.vault, self.data = config, vault, data
         self.kinds = kinds if kinds is not None else plugins()
         self.made: dict[str, tuple[dict, Catalog]] = {}
+        self.made_with: dict[str, dict] = {}  # the choices each was made with
         self.lock = threading.Lock()
 
     def entries(self) -> list[dict]:
@@ -260,21 +274,28 @@ class Catalogs:
         return plugin.make(self.login(entry["id"]), folder)
 
     def defaults(self, kind: str) -> dict:
-        """A plugin's choices as they are before the house changes any."""
+        """A plugin's choices as they are before the house changes any (those that follow a setting: from it)."""
         cfg = settings.load(self.config)
         out = {}
         for c in getattr(self.kinds[kind], "choices", None) or []:
-            out[c["key"]] = c["default"]
-            if c.get("default_from"):
-                known = {o["value"] for o in c["options"]}
-                picked = [v for v in cfg.get(c["default_from"]) or [] if v in known]
-                out[c["key"]] = picked or c["default"]
+            out[c["key"]] = followed(c, cfg[c["follows"]]) if c.get("follows") else c["default"]
         return out
 
     def choices(self, entry: dict) -> dict:
-        """The provider's choices: its saved ones over the defaults (a key the plugin no longer has is left out)."""
+        """The provider's choices: its saved ones over the defaults (a key the plugin no longer has, or one that
+        follows a setting, is not read from the entry)."""
         out = self.defaults(entry["kind"])
-        return out | {k: v for k, v in (entry.get("choices") or {}).items() if k in out}
+        fixed = {c["key"] for c in getattr(self.kinds[entry["kind"]], "choices", None) or [] if c.get("follows")}
+        return out | {k: v for k, v in (entry.get("choices") or {}).items() if k in out and k not in fixed}
+
+    def followed_names(self, setting: str) -> list[str]:
+        """What the installed plugins' choices that follow a setting can match, by name (for typing it in)."""
+        names = []
+        for plugin in self.kinds.values():
+            for c in getattr(plugin, "choices", None) or []:
+                if c.get("follows") == setting:
+                    names += [o["label"] for o in c["options"]]
+        return list(dict.fromkeys(names))
 
     def choose(self, pid: str, changes: dict) -> dict:
         """Checks and keeps changed choices in the provider's entry (only those that differ from the defaults).
@@ -287,6 +308,11 @@ class Catalogs:
         unknown = [k for k in changes if k not in specs]
         if unknown:
             raise ValueError(f"{unknown[0]}: not one of this provider's choices")
+        fixed = [k for k in changes if specs[k].get("follows")]
+        if fixed:
+            raise ValueError(
+                f"{specs[fixed[0]]['label']}: set it in mimir-tv's own settings ({specs[fixed[0]]['follows']})"
+            )
         changes = {k: checked_choice(specs[k], v) for k, v in changes.items()}
         defaults = self.defaults(entry["kind"])
         merged = self.choices(entry) | changes
@@ -300,10 +326,12 @@ class Catalogs:
         entries = self.entries()
         with self.lock:
             for e in entries:
-                if e["id"] not in self.made or self.made[e["id"]][0] != e:
-                    self.made[e["id"]] = (e, self.make(e))
+                now = self.choices(e)
+                if e["id"] not in self.made or self.made[e["id"]][0] != e or self.made_with.get(e["id"]) != now:
+                    self.made[e["id"]], self.made_with[e["id"]] = (e, self.make(e)), now
             for gone in set(self.made) - {e["id"] for e in entries}:
                 del self.made[gone]
+                self.made_with.pop(gone, None)
             return [self.made[e["id"]] for e in entries]
 
     def get(self, pid: str) -> tuple[dict, Catalog] | None:

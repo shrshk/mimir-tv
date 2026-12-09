@@ -227,6 +227,7 @@ def router(
             or f"http://{lan_address() or socket.gethostname().removesuffix('.local') + '.local'}:{cfg['resolver_port']}",
             "backup_dir": cfg["backup_dir"],
             "languages": ", ".join(cfg["library_languages"]),
+            "offered_languages": catalogs.followed_names("library_languages") if catalogs else [],
             "offsite": offsite_status(cfg),
             "tailnet": tailnet_status(cfg),
             "tv_url": tv_url(cfg),  # the Mac's shared off-site storage (no secrets), and whether it is on
