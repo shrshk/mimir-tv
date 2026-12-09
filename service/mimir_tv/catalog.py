@@ -53,13 +53,15 @@ class CatalogDown(CatalogError):
 class Job:
     """A scheduled job of a plugin, run hourly (the first run at start). Core names it <provider id>-<key> on the
     jobs page. due() says whether the hourly round has anything to do (a check alone is not a run); Run now on the
-    jobs page runs it either way. run() returns the run's one-line summary."""
+    jobs page runs it either way. run() returns the run's one-line summary. languages: it reads the house's
+    languages (library_languages), so it runs again at once when they change (jobs.LanguageReruns)."""
 
     key: str
     description: str
     schedule: str
     run: Callable[[], str]
     due: Callable[[], bool] = field(default=lambda: True)
+    languages: bool = False
 
 
 class Catalog:

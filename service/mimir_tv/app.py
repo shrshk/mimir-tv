@@ -603,9 +603,13 @@ def main() -> None:
     # What this Mac needs (D9): the Setup page checks each part and installs one only when asked on the Mac itself.
     routers.append(prereqs_router(cfg["jellyfin_url"]))
     # Then setup itself on the same page, one step at a time; it locks once every step is done or skipped.
-    routers.append(wizard_router(config, data / "mimir-tv.db", vault, catalogs=catalogs))
+    # A change to the house's languages (setup, or Into Jellyfin) runs the jobs that read them again at once.
+    reruns = app_jobs.LanguageReruns(jobs, catalogs)
+    routers.append(
+        wizard_router(config, data / "mimir-tv.db", vault, catalogs=catalogs, languages_changed=reruns.start)
+    )
     routers.append(subtitles_settings_router(subs_account, finder, allowed))
-    routers.append(into_router(config, catalogs, jf, media_root, streaming))
+    routers.append(into_router(config, catalogs, jf, media_root, streaming, languages_changed=reruns.start))
     # Providers (M2, O1): IPTV played by Jellyfin's Live TV from mimir-tv's local playlist, and plugin providers;
     # logins stay in the vault.
     iptv = Providers(

@@ -70,12 +70,17 @@ def test_saving_into_jellyfin_keeps_sports_in_live_tv_next_to_the_languages(tmp_
 
     jf = Jellyfin("http://jf", "k", transport=httpx.MockTransport(handler))
     api = FastAPI()
-    api.include_router(into.router(tmp_path, NoProviders(), jf, tmp_path / "media", None))
+    reruns = []
+    changed = lambda: reruns.append(1) or ["whole-catalogue"]  # noqa: E731
+    api.include_router(into.router(tmp_path, NoProviders(), jf, tmp_path / "media", None, languages_changed=changed))
     c = TestClient(api, client=("127.0.0.1", 5000))
     assert c.get("/api/settings/into").json()["live_groups"] == ["Sports"]  # sports are not a language
-    assert c.put("/api/settings/into", json={"languages": ["Telugu", "Hindi"]}).json() == {"live_tuners_changed": 1}
+    saved = c.put("/api/settings/into", json={"languages": ["Telugu", "Hindi"]}).json()
+    assert saved == {"live_tuners_changed": 1, "rerun": ["whole-catalogue"]}  # the languages changed: jobs run again
+    again = c.put("/api/settings/into", json={"languages": ["Telugu", "Hindi"], "live_groups": ["Sports"]}).json()
+    assert again["rerun"] == [] and len(reruns) == 1  # the same languages: nothing runs again
     assert posted[-1]["Url"] == "http://127.0.0.1:8723/get.php?username&password&groups=Telugu,Hindi,Sports&output=ts"
     body = {"languages": ["Telugu"], "live_groups": ["Sports", "Kids", "telugu"]}  # a language twice counts once
-    assert c.put("/api/settings/into", json=body).status_code == 200
+    assert c.put("/api/settings/into", json=body).status_code == 200 and len(reruns) == 2
     assert posted[-1]["Url"].endswith("groups=Telugu,Sports,Kids&output=ts")
     assert settings.load(tmp_path)["live_groups"] == ["Sports", "Kids", "telugu"]

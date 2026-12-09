@@ -1,10 +1,13 @@
+import time
 from datetime import datetime, timedelta
 
 from fastapi.testclient import TestClient
 from jobkit import Jobs
 
 from mimir_tv import jobs as app_jobs
+from mimir_tv import settings
 from mimir_tv.app import create_app
+from mimir_tv.catalog import Job
 from mimir_tv.jellyfin import Jellyfin
 
 NOW = datetime(2026, 12, 9, 10, 15).astimezone()
@@ -46,3 +49,42 @@ def test_the_jobs_page_shows_each_runs_length_and_find_ccs_queue(tmp_path):
     assert took == 38
     page = c.get("/jobs")
     assert page.status_code == 200 and "On demand" in page.text and "next about" in page.text
+
+
+def test_a_change_of_languages_runs_the_jobs_that_read_them_one_after_another(tmp_path):
+    ran = []
+
+    class Cat:
+        def jobs(self):
+            return [
+                Job("index", "names", "weekly", lambda: ran.append("index") or "ok", languages=True),
+                Job("iptv", "lists", "every 4 hours", lambda: ran.append("iptv") or "ok", languages=True),
+                Job("guide", "guide", "daily", lambda: ran.append("guide") or "ok"),  # reads no language
+            ]
+
+    class Cats:
+        config = tmp_path
+
+        def all(self):
+            return [({"id": "tv1", "name": "TV"}, Cat())]
+
+    jobs = Jobs(tmp_path / "mimir-tv.db", "mimir-tv")
+    app_jobs.define(jobs)
+    jobs.register(app_jobs.WHOLE_CATALOGUE, lambda: ran.append("whole"))
+    jobs.register(app_jobs.ON_MY_APPS, lambda: ran.append("apps"))
+    reruns = app_jobs.LanguageReruns(jobs, Cats())
+
+    def done(n: int) -> list[str]:
+        for _ in range(200):
+            if len(ran) >= n and not reruns.running:
+                break
+            time.sleep(0.01)
+        return ran
+
+    assert reruns.start() == ["tv1-index", "tv1-iptv", "whole-catalogue", "on-my-apps"]
+    assert done(4) == ["index", "iptv", "whole", "apps"]  # the provider's first: the catalogue reads them
+    assert "on-my-apps" in [j["name"] for j in jobs.report()]
+    ran.clear()
+    settings.save({"onapps_languages": False}, tmp_path)  # On my apps then takes every language
+    jobs.pause(app_jobs.WHOLE_CATALOGUE, True)  # paused stays paused
+    assert reruns.start() == ["tv1-index", "tv1-iptv"] and done(2) == ["index", "iptv"]

@@ -130,7 +130,11 @@ def preview(c: Choice, catalogs: Catalogs, jf: Jellyfin, media_root: Path, strea
     return out
 
 
-def router(config: Path, catalogs: Catalogs, jf: Jellyfin, media_root: Path, streaming) -> APIRouter:
+def router(
+    config: Path, catalogs: Catalogs, jf: Jellyfin, media_root: Path, streaming, languages_changed=None
+) -> APIRouter:
+    """languages_changed(): starts the jobs that read the house's languages again (jobs.LanguageReruns.start) and
+    returns their names."""
     change = APIRouter(dependencies=[Depends(allowed)])
 
     @change.get("/api/settings/into")
@@ -176,6 +180,7 @@ def router(config: Path, catalogs: Catalogs, jf: Jellyfin, media_root: Path, str
         if len(set(langs)) != len(langs):
             raise HTTPException(422, "a language is there twice")
         cfg = settings.load(config)
+        before = cfg["library_languages"]
         providers = [p | {"mirror": c.mirror.get(p["id"], bool(p.get("mirror")))} for p in cfg["providers"]]
         settings.save(
             {
@@ -197,6 +202,7 @@ def router(config: Path, catalogs: Catalogs, jf: Jellyfin, media_root: Path, str
             live = set_live_groups(jf, live_groups(langs, c.live_groups))
         except JellyfinError:
             live = None
-        return {"live_tuners_changed": live}
+        rerun = languages_changed() if languages_changed and langs != before else []
+        return {"live_tuners_changed": live, "rerun": rerun}
 
     return change

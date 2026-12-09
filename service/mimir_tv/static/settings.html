@@ -355,7 +355,7 @@ function bind() {
       const out = await send("PUT", `api/settings/${card}`, body, msg);
       if (out) {
         msg.className = "msg ok";
-        msg.textContent = card === "subtitles" ? "Saved: OpenSubtitles accepted it. Find CC uses it at once." : card === "more" ? "Saved: applies at once." : card === "into" ? `Saved: the jobs apply it (whole catalogue within the hour, On my apps tomorrow, or Run now).${out.live_tuners_changed ? " Live TV asks for your languages now." : ""}` : "Saved.";
+        msg.textContent = card === "subtitles" ? "Saved: OpenSubtitles accepted it. Find CC uses it at once." : card === "more" ? "Saved: applies at once." : card === "into" ? (out.rerun || []).length ? `Saved. Your languages changed: ${out.rerun.length} jobs that read them are running now, one after another (Jobs page).${out.live_tuners_changed ? " Live TV asks for your languages now." : ""}` : `Saved: the jobs apply it (whole catalogue within the hour, On my apps tomorrow, or Run now).${out.live_tuners_changed ? " Live TV asks for your languages now." : ""}` : "Saved.";
         await load();
       }
     };

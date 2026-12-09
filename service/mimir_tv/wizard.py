@@ -184,7 +184,9 @@ def router(
     transport: httpx.BaseTransport | None = None,
     restart: Callable[[], None] = restart_soon,
     catalogs: Catalogs | None = None,
+    languages_changed: Callable[[], list[str]] | None = None,
 ) -> APIRouter:
+    """languages_changed(): starts the jobs that read the house's languages again (jobs.LanguageReruns.start)."""
     api = APIRouter()
     change = APIRouter(dependencies=[Depends(allowed)])
     progress = Progress(db)
@@ -391,9 +393,11 @@ def router(
         names = [n.strip() for n in body.languages.split(",") if n.strip()]
         if not names:
             raise HTTPException(422, "Type at least one language, or skip this step")
-        settings.save({"library_languages": list(dict.fromkeys(names))}, config)
+        before = settings.load(config)["library_languages"]
+        names = list(dict.fromkeys(names))
+        settings.save({"library_languages": names}, config)
         progress.mark("languages", "done")
-        return {}
+        return {"rerun": languages_changed() if languages_changed and names != before else []}
 
     @change.post("/api/setup/tv")
     def tv_step(body: TvStep):

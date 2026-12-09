@@ -218,6 +218,49 @@ def provider_jobs(jobs: Jobs, catalogs: Catalogs) -> list[tuple[str, Job]]:
     return out
 
 
+class LanguageReruns:
+    """When the house's languages change, the jobs that read them run again at once, one after another, in a
+    thread: each provider's own that read them (Job.languages: its catalogue, say), then the whole catalogue into
+    Jellyfin, then On my apps when it keeps to the languages. A change while they run makes them run once more."""
+
+    def __init__(self, jobs: Jobs, catalogs: Catalogs):
+        self.jobs, self.catalogs = jobs, catalogs
+        self.lock = threading.Lock()
+        self.running, self.again = False, False
+
+    def planned(self) -> list[tuple[str, Callable[[], None]]]:
+        cfg = settings.load(self.catalogs.config)
+        own = [
+            (name, lambda name=name, job=job: run_job(self.jobs, name, job))
+            for name, job in provider_jobs(self.jobs, self.catalogs)
+            if job.languages
+        ]
+        core = [WHOLE_CATALOGUE] + ([ON_MY_APPS] if cfg["onapps"] and cfg["onapps_languages"] else [])
+        out = own + [(n, self.jobs.actions[n]) for n in core if n in self.jobs.actions]
+        return [(n, run) for n, run in out if not self.jobs.paused(n)]
+
+    def start(self) -> list[str]:
+        """Starts them in the background; returns their names."""
+        names = [n for n, _ in self.planned()]
+        with self.lock:
+            if self.running:
+                self.again = True
+                return names
+            self.running = True
+        threading.Thread(target=self.chain, daemon=True).start()
+        return names
+
+    def chain(self) -> None:
+        while True:
+            for _, run in self.planned():
+                run()
+            with self.lock:
+                if not self.again:
+                    self.running = False
+                    return
+                self.again = False
+
+
 def run_job(jobs: Jobs, name: str, job: Job) -> None:
     """One run, recorded; a failure is recorded as failed by jobkit and tried again next round."""
     try:
