@@ -1291,36 +1291,45 @@ component App
                           // A tall poster, as streaming apps lead; tapping it opens the show (an episode's) or the title.
                           // 60% of the width: a phone still sees the rows under it; up to 22rem on an open Duo.
                           column padding="12px 16px 4px" align-items="center" testId="hero"
-                            box position="relative" border-radius=14 overflow="hidden" background-color="#1c1c1e"
-                              width="60%" max-width="22rem"
+                            box position="relative" border-radius=16 overflow="hidden" background-color="#1c1c1e"
+                              width="60%" max-width="22rem" box-shadow="0 8px 24px rgba(0,0,0,0.25)"
                               link href=heroHref testId="hero-art" aria-label=hero.title display="block"
                                 // exact-accept lower-colour-one-scheme
                                 image hero.poster alt="" width="100%" aspect-ratio="2/3" object-fit="cover" display="block"
-                              column position="absolute" left=0 right=0 bottom=0 gap=4 padding="40px 12px 12px"
+                              column position="absolute" left=0 right=0 bottom=0 gap=2 padding="56px 12px 12px"
                                 // exact-accept lower-colour-one-scheme
-                                background-image="linear-gradient(to bottom, rgba(0,0,0,0), rgba(0,0,0,0.8))"
-                                text (heroFromResume ? "Continue watching" : "From My list") font="-exact-caption1"
-                                  color="rgba(255,255,255,0.8)" testId="hero-label"
-                                text hero.title font="-exact-headline" color="#ffffff" line-clamp=2 testId="hero-title"
+                                background-image="linear-gradient(to bottom, rgba(0,0,0,0), rgba(0,0,0,0.55) 40%, rgba(0,0,0,0.9))"
+                                text (heroFromResume ? "Continue watching" : "From My list") font="-exact-caption2"
+                                  font-weight=600 letter-spacing="0.06em" text-transform="uppercase"
+                                  color="rgba(255,255,255,0.75)" testId="hero-label"
+                                text hero.title font="-exact-title3" font-weight=700 color="#ffffff" line-clamp=2 testId="hero-title"
                                 if hero.sub != ""
-                                  text hero.sub font="-exact-subheadline" color="rgba(255,255,255,0.8)" line-clamp=1
+                                  text hero.sub font="-exact-footnote" color="rgba(255,255,255,0.75)" line-clamp=1
                                 if hero.progress > 0
-                                  row height=3 border-radius=2 background-color="rgba(255,255,255,0.3)" margin-top=4
+                                  row height=3 border-radius=2 background-color="rgba(255,255,255,0.3)" margin-top=6
                                     row width=`${hero.progress}%` height=3 border-radius=2 background-color="#ffffff"
-                                row gap=8 padding-top=8
+                                // Both buttons drawn here, the same on every host: a native filled one is a wide blue
+                                // capsule on iOS that leaves Details no room. White and frosted, as streaming apps draw them.
+                                // exact-accept lower-colour-one-scheme
+                                row gap=8 padding-top=10 width="100%"
                                   if hero.type == "Series"
-                                    button press=follow(showHref(t.name, hero.id)) buttonStyle="filled" testId="hero-play"
-                                      image "symbol:play-fill"
-                                      text "Watch"
+                                    button press=follow(showHref(t.name, hero.id)) testId="hero-play" flex=1 min-width=0
+                                      height=36 border-radius=10 background-color="#ffffff"
+                                      align-items="center" justify-content="center"
+                                      row gap=6 align-items="center"
+                                        image "symbol:play-fill" width=14 height=14 color="#000000"
+                                        text "Watch" color="#000000" font="-exact-subheadline" font-weight=600
                                   else
-                                    button press=play(t.name, hero.id) buttonStyle="filled" testId="hero-play"
-                                      image "symbol:play-fill"
-                                      text (hero.progress > 0 ? "Resume" : "Play")
-                                  // A plain button: white on the picture (a native one draws its own colours).
-                                  // exact-accept lower-colour-one-scheme
-                                  button press=follow(heroHref) testId="hero-details" padding="6px 14px"
-                                    border="1px solid rgba(255,255,255,0.7)" border-radius=8 background-color="rgba(0,0,0,0)"
-                                    text "Details" color="#ffffff" font="-exact-subheadline"
+                                    button press=play(t.name, hero.id) testId="hero-play" flex=1 min-width=0
+                                      height=36 border-radius=10 background-color="#ffffff"
+                                      align-items="center" justify-content="center"
+                                      row gap=6 align-items="center"
+                                        image "symbol:play-fill" width=14 height=14 color="#000000"
+                                        text (hero.progress > 0 ? "Resume" : "Play") color="#000000" font="-exact-subheadline" font-weight=600
+                                  button press=follow(heroHref) testId="hero-details" flex=1 min-width=0
+                                    height=36 border-radius=10 background-color="rgba(255,255,255,0.22)"
+                                    align-items="center" justify-content="center"
+                                    text "Details" color="#ffffff" font="-exact-subheadline" font-weight=600
                         // Continue watching: a long press takes a title off it, as Live TV's row does.
                         if home.resume.length > 0
                           column gap=8 padding-top=12
