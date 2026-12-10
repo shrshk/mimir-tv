@@ -606,7 +606,7 @@ wheels = [
 [[package]]
 name = "jobkit"
 version = "0.1.0"
-source = { git = "https://github.com/shrshk/jobkit#df9e1218140c27a8e7d4766b89c0def1422371c4" }
+source = { git = "https://github.com/shrshk/jobkit#1b5ccf3f15f9e46b4f141025b295cc58be9f7f04" }
 
 [[package]]
 name = "markdown-it-py"
