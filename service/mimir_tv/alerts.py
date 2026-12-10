@@ -88,18 +88,22 @@ class ShowHealth:
                 "at TEXT, failing_since TEXT, PRIMARY KEY (provider, show))"
             )
 
-    def record(self, provider: str, show: str, checked: int, failed: int) -> None:
+    def record(self, provider: str, show: str, checked: int, failed: int) -> str:
+        """Keeps the result; returns "stopped" when the show stopped playing with this check, "back" when it plays
+        again, else ""."""
         now = datetime.now(UTC).isoformat(timespec="seconds")
         dead = checked > 0 and failed == checked
         with sqlite3.connect(self.db) as c:
             row = c.execute(
                 "SELECT failing_since FROM show_health WHERE provider = ? AND show = ?", (provider, show)
             ).fetchone()
+            was = bool(row and row[0])
             since = (row[0] or now) if dead and row else (now if dead else "")
             c.execute(
                 "INSERT OR REPLACE INTO show_health VALUES (?, ?, ?, ?, ?, ?)",
                 (provider, show, checked, failed, now, since),
             )
+        return "stopped" if dead and not was else "back" if was and not dead else ""
 
     def keep_only(self, provider: str, shows: set[str]) -> None:
         """Forgets shows no longer followed."""
@@ -170,15 +174,20 @@ def plays(url: str, http: httpx.Client) -> bool:
 
 
 def check_shows(
-    providers: Iterable[tuple[str, Path]], health: ShowHealth, probe: Callable[[str], bool] | None = None
+    providers: Iterable[tuple[str, Path]],
+    health: ShowHealth,
+    probe: Callable[[str], bool] | None = None,
+    notify: Callable[[str, str], None] | None = None,
 ) -> int:
     """Plays a sample of each followed show's episodes; returns how many shows fail. providers: (id, shows folder).
-    Reading the folders raises OSError when macOS blocks them (the job then fails, which is an alert too)."""
+    Reading the folders raises OSError when macOS blocks them (the job then fails, which is an alert too).
+    notify(title, text): once when shows stop playing and once when they play again; never their names (a notice
+    leaves the house: the push relay, a notice service)."""
     http = None
     if probe is None:
         http = httpx.Client(timeout=20, follow_redirects=True)
         probe = lambda url: plays(url, http)
-    dead = 0
+    dead, changes = 0, {"stopped": 0, "back": 0, "": 0}
     try:
         for pid, root in providers:
             shows = followed(root)
@@ -186,12 +195,20 @@ def check_shows(
                 files = sorted((root / show).rglob("*.strm"))
                 picked = sample(files)
                 failed = sum(1 for f in picked if not probe(f.read_text().strip()))
-                health.record(pid, show, len(picked), failed)
+                changes[health.record(pid, show, len(picked), failed)] += 1
                 dead += bool(picked) and failed == len(picked)
             health.keep_only(pid, set(shows))
     finally:
         if http:
             http.close()
+    if notify:
+        shows = lambda n: f"{n} followed show{'s' if n != 1 else ''}"  # noqa: E731
+        if changes["stopped"]:
+            verb = "stopped" if changes["stopped"] != 1 else "has stopped"
+            notify(f"mimir-tv: {shows(changes['stopped'])} {verb} playing", "Which ones: the app's Alerts.")
+        if changes["back"]:
+            verb = "play" if changes["back"] != 1 else "plays"
+            notify(f"mimir-tv: {shows(changes['back'])} {verb} again", "Nothing to do.")
     return dead
 
 

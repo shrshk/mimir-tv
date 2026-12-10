@@ -114,6 +114,24 @@ def test_a_followed_show_whose_episodes_all_fail_is_an_alert_until_one_plays(tmp
     assert c.get("/api/alerts").json()["alerts"] == []
 
 
+def test_a_show_that_stops_playing_sends_one_notice_without_its_name_and_one_when_it_plays_again(tmp_path):
+    root = tmp_path / "shows"
+    root.mkdir()
+    show(root, "Gone Show", [DEAD] * 3)
+    show(root, "Other Gone", [DEAD] * 3)
+    health, sent = ShowHealth(tmp_path / "m.db"), []
+    notify = lambda title, text: sent.append((title, text))  # noqa: E731
+    dead = lambda url: url == LIVE  # noqa: E731
+    check_shows([("p1", root)], health, dead, notify)
+    check_shows([("p1", root)], health, dead, notify)  # still failing: not again
+    check_shows([("p1", root)], health, lambda url: True, notify)
+    assert sent == [
+        ("mimir-tv: 2 followed shows stopped playing", "Which ones: the app's Alerts."),
+        ("mimir-tv: 2 followed shows play again", "Nothing to do."),
+    ]
+    assert not any("Gone" in t + x for t, x in sent)  # titles stay on the house's devices
+
+
 def test_a_shows_folder_macos_blocks_fails_the_check(tmp_path):
     root = tmp_path / "shows"
     root.mkdir()

@@ -9,17 +9,23 @@ GET /jf/<item id>                  a Jellyfin video's bytes, for Kodi (the API k
 import logging
 import re
 import threading
+import time
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
 import httpx
 
+from mimir_tv import episodes
 from mimir_tv.hls import PASS, HlsError, HlsRelay, from_tailnet, is_hls, is_playlist
 from mimir_tv.jellyfin import Jellyfin, JellyfinError
 from mimir_tv.catalog import CatalogError, Catalogs
 
 ITEM_ID = re.compile(r"^/jf/([0-9a-f]{32})$")
 LINK = re.compile(r"\S+://\S+")
+PROBE_TIMEOUT = 6  # seconds for the check that a video's file is still there
+CHECKED_FOR = 600  # a file found there isn't checked again for this long (a player asks several times as it starts)
 log = logging.getLogger(__name__)
 
 
@@ -31,9 +37,32 @@ def failed(why: Exception) -> str:
 
 
 def start_resolver(
-    catalogs: Catalogs | None, port: int, host: str = "0.0.0.0", jf: Jellyfin | None = None, hls: HlsRelay | None = None
+    catalogs: Catalogs | None,
+    port: int,
+    host: str = "0.0.0.0",
+    jf: Jellyfin | None = None,
+    hls: HlsRelay | None = None,
+    shows_root: Callable[[str], Path] | None = None,
+    probe: httpx.Client | None = None,
 ) -> ThreadingHTTPServer:
+    """shows_root: a provider's shows folder (its episode index); without it a moved episode isn't looked for."""
     hls = hls or HlsRelay()
+    probe = probe or httpx.Client(timeout=PROBE_TIMEOUT, follow_redirects=True)
+    there: dict[str, float] = {}  # a video's link -> until when its file counts as there (players ask several times)
+
+    def gone(raw: str, link: str) -> bool:
+        """Whether the source says the file isn't there (404/410). A slow or failing check counts as there: the
+        player then tries it, as before. A file found there isn't checked again for CHECKED_FOR."""
+        if there.get(raw, 0) > time.monotonic():
+            return False
+        try:
+            with probe.stream("GET", link, headers={"Range": "bytes=0-0"}) as r:
+                missing = r.status_code in (404, 410)
+        except httpx.HTTPError:
+            return False
+        if not missing:
+            there[raw] = time.monotonic() + CHECKED_FOR
+        return missing
 
     class Handler(BaseHTTPRequestHandler):
         def relay(self, url: str):
@@ -88,6 +117,23 @@ def start_resolver(
             finally:
                 r.close()
 
+        def playable(self, pid: str, cat, raw: str, page: str) -> str:
+            """The video's link, signed. An episode whose file the source moved (its link answers 404 or 410) is
+            found again in its show's listing (episodes.heal), and that link is played instead."""
+            root = shows_root(pid) if shows_root else None
+            if root is not None:
+                raw = episodes.Index(root).moved_to(raw) or raw
+            link = cat.link(raw, page)
+            if root is None or not cat.on_demand(raw) or cat.relayed(raw) or not gone(raw, link):
+                return link
+            new = episodes.heal(cat, root, raw)
+            if new is not None:
+                log.info("an episode had moved: playing its new link")
+                return cat.link(new)
+            if episodes.Index(root).key(raw) is not None:  # an episode, and its show no longer lists it
+                raise CatalogError("the source no longer has this episode")
+            return link  # not an episode mimir-tv wrote (a film): the player tries it, as before
+
         def do_GET(self):
             u = urlsplit(self.path)
             m = ITEM_ID.match(u.path)
@@ -103,12 +149,13 @@ def start_resolver(
             if u.path != "/play" or not raw.startswith("https://") or found is None:
                 self.send_error(404)
                 return
-            cat = found[1]
+            entry, cat = found
+            pid = entry["id"]
             if not cat.plays(raw):  # a video the provider listed, never an address a caller made up
                 self.send_error(404)
                 return
             try:
-                link = cat.link(raw, page if cat.owns(page) else "")
+                link = self.playable(pid, cat, raw, page if cat.owns(page) else "")
             except CatalogError as e:
                 self.send_error(502, failed(e))
                 return

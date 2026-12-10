@@ -47,6 +47,20 @@ write the media root, and the Jobs page says so when it cannot.
 **Order.** 4 first (a day; it would have caught this on the first failed hour), then 1 and 3 (the real fix, with
 tests for a moved link, a repeated number and a dead copy), then 2, 5 and 6.
 
+**Built 2026-12-10 (4, 1, 3).**
+- 4: a job that failed twice already sent one push (jobkit); now also one when it works again (jobkit 1b5ccf3). The
+  daily show check (alerts.py, three episodes of each followed show through the resolver) pushes "N followed shows
+  stopped playing" and later "… play again", without their names; which ones stays in the app's Alerts.
+- 1: write_show records each episode's key (show page, season, number and title as listed) in
+  `<shows folder>/.episodes.db` (episodes.py). Before handing out an episode's link the resolver checks the file
+  (a 1-byte request; 0.3–2.4 s measured on the site's host, remembered for 10 minutes as a player asks several
+  times); on 404/410 it reads the show again, plays the same episode's new link and keeps the old link as an alias.
+  The hourly job writes the new link into the same file (the same Jellyfin item: watched, resume point). An episode
+  the source dropped: "the source no longer has this episode". The daily show check goes through the resolver, so it
+  heals what it finds too.
+- 3: a file never takes another listed episode's place: the later of two episodes with one number gets the next free
+  number in its season; a file already holding an episode keeps it.
+
 ## Subtitles for stream films
 
 **Why.** A film on disk usually comes with its subtitles. A film from a stream source has none, so English films on

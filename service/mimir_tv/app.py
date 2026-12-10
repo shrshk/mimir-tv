@@ -29,7 +29,7 @@ import httpx
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
-from jobkit import Jobs
+from jobkit import Jobs, post_notice
 from pydantic import BaseModel, Field
 
 from mimir_tv import backup, playcheck, profiles, settings
@@ -617,7 +617,7 @@ def main() -> None:
     )
     routers.append(providers_router(iptv, allowed))
     # A provider plugin's pages, the resolver its .strm files point at, and the hourly jobs.
-    start_resolver(catalogs, port, jf=jf)
+    start_resolver(catalogs, port, jf=jf, shows_root=lambda pid: roots(media_root, pid)["shows"])
     routers.append(
         catalog_router(catalogs, jf, kodi, media_root, resolver, data / "thumbs", open_app, play_app=play_app, tvs=tvs)
     )
@@ -740,7 +740,7 @@ def start_provider_jobs(
         try:
             with jobs.run(SHOW_CHECK) as run:
                 shows = [(entry["id"], roots(media_root, entry["id"])["shows"]) for entry, _ in catalogs.all()]
-                dead = check_shows(shows, health)
+                dead = check_shows(shows, health, notify=post_notice)
                 run.summary = f"{dead} show{'s' if dead != 1 else ''} not playing"
         except OSError as e:  # recorded as failed (an alert after two days); tried again tomorrow
             print("show check failed:", e)

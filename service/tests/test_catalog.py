@@ -441,6 +441,80 @@ def test_a_show_becomes_jellyfin_episodes_and_new_ones_follow(cat, tmp_path):
     assert show_folder(root, "Bigg Boss", f"{SITE}/telugu/bigg-boss?thumb=2", cat) == "Bigg Boss (2)"
 
 
+def test_an_episode_number_the_source_repeats_takes_the_next_free_one_and_overwrites_nothing(cat, tmp_path):
+    # 2026-12-04: the source numbered two episodes the same, and one file overwrote the other.
+    rerun = "https://files.example/dark/s1e2-rerun.mp4"
+    cat.pages[S1] = [video("Episode 2. Rerun", rerun), *cat.pages[S1]]  # newest first
+    files = write_show(cat, "tv1", SHOW, "Dark", tmp_path, "http://air:8724")
+    season = tmp_path / "Dark" / "Season 01"
+    assert sorted(p.name for p in season.iterdir()) == [
+        "Dark S01E01.strm",
+        "Dark S01E02 - Lies.strm",
+        "Dark S01E03 - Rerun.strm",
+    ]
+    assert unquote(files[rerun].read_text()).count(rerun) == 1 and files[rerun].name == "Dark S01E03 - Rerun.strm"
+    # Written again: the same files, nothing renamed or rewritten.
+    os.utime(files[rerun], (1, 1))
+    assert write_show(cat, "tv1", SHOW, "Dark", tmp_path, "http://air:8724") == files
+    assert files[rerun].stat().st_mtime == 1
+    # A folder from before, where the later episode had overwritten the earlier: the file keeps the episode it holds
+    # (Jellyfin knows it as that one), and the other gets the next free number.
+    shutil.rmtree(season)
+    season.mkdir()
+    (season / "Dark S01E02 - Lies.strm").write_text(f"http://air:8724/play?p=tv1&path={quote(rerun, safe='')}\n")
+    files = write_show(cat, "tv1", SHOW, "Dark", tmp_path, "http://air:8724")
+    assert files[rerun].name == "Dark S01E02 - Lies.strm"
+    assert files[EP.format(s=1, e=2)].name == "Dark S01E03 - Lies.strm"
+    assert len({f.read_text() for f in season.iterdir()}) == 3
+
+
+def test_a_season_the_source_moved_plays_again_and_keeps_its_files(home, cat, tmp_path):
+    # 2026-12-04: the source moved a season's files, and every episode of it stopped playing.
+    media = tmp_path / "media"
+    root = media / "tv1"
+    files = write_show(cat, "tv1", SHOW, "Dark", root, "http://air:8724")
+    follow(root, "Dark", SHOW)
+    moved = "https://files.example/dark-v2/s{s}e{e}.mp4"
+    cat.pages[S1] = [video("Episode 2. Lies", moved.format(s=1, e=2)), video("Episode 1", moved.format(s=1, e=1))]
+
+    gone = {"/dark/s1e1.mp4", "/dark/s1e2.mp4"}  # the old files of season 1
+
+    def file_host(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404 if request.url.path in gone else 206, content=b"v")
+
+    server = start_resolver(
+        home,
+        0,
+        "127.0.0.1",
+        shows_root=lambda pid: media / pid,
+        probe=httpx.Client(transport=httpx.MockTransport(file_host)),
+    )
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    old = files[EP.format(s=1, e=1)].read_text().strip().replace("http://air:8724", base)
+    try:
+        r = httpx.get(old)
+        assert r.status_code == 302 and r.headers["location"] == moved.format(s=1, e=1) + "?sig=1"
+        listed = len(cat.fetched)
+        r = httpx.get(old)  # again: straight to the new link, without reading the show again
+        assert r.headers["location"] == moved.format(s=1, e=1) + "?sig=1" and len(cat.fetched) == listed
+        # A link still there is played as it is; an episode the source dropped says so.
+        r = httpx.get(f"{base}/play?p=tv1&path={quote(moved.format(s=1, e=2), safe='')}")
+        assert r.headers["location"] == moved.format(s=1, e=2) + "?sig=1"
+        cat.pages[S2], gone = [], gone | {"/dark/s2e1.mp4"}
+        r = httpx.get(f"{base}/play?p=tv1&path={quote(EP.format(s=2, e=1), safe='')}")
+        assert r.status_code == 502 and "no longer has this episode" in r.text
+    finally:
+        server.shutdown()
+    # The hourly job writes the new links into the same files: the same items in Jellyfin.
+    cat.pages[S2] = [video("Episode 1. Truth", EP.format(s=2, e=1))]
+    refresh_shows(cat, "tv1", root, "http://air:8724")
+    assert moved.format(s=1, e=1) in unquote(files[EP.format(s=1, e=1)].read_text())
+    assert sorted(p.name for p in (root / "Dark" / "Season 01").iterdir()) == [
+        "Dark S01E01.strm",
+        "Dark S01E02 - Lies.strm",
+    ]
+
+
 def test_files_already_there_are_left_alone(tmp_path):
     # Jellyfin wipes what it knows about a changed file, and a TV play landing then finds nothing to play: adding
     # again, or a file written before providers had ids, stays as it is.

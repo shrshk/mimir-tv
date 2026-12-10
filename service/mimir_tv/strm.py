@@ -5,13 +5,14 @@ A .strm line is <resolver>/play?p=<provider id>&path=<link>; lines written befor
 are left as they are (the resolver reads them as the first provider's)."""
 
 import json
+import logging
 import re
 from pathlib import Path
 from urllib.parse import quote
 
 import httpx
 
-from mimir_tv import badges
+from mimir_tv import badges, episodes
 from mimir_tv.catalog import Catalog, CatalogError
 
 FOLLOWED = ".followed.json"  # shows added to Jellyfin (title: the show's page), checked for new episodes
@@ -21,12 +22,7 @@ REMOVED = ".removed.json"  # links the mirror never writes again (a wrong copy, 
 LIST_FOR = 6 * 3600  # how old a show's listing may be when it is written
 POSTER = "poster.jpg"  # a title's picture, next to its files: Jellyfin reads it on its next scan
 POSTER_MAX = 3_000_000
-
-
-def number(text: str) -> int | None:
-    """The season or episode number in a title ("Season 9", "Episode 2. …", "Ep 3")."""
-    m = re.search(r"(?:episode|ep|season|s)\s*\.?\s*(\d+)", text, re.I) or re.search(r"(\d+)", text)
-    return int(m.group(1)) if m else None
+log = logging.getLogger(__name__)
 
 
 def play_line(resolver: str, pid: str, url: str, page: str = "") -> str:
@@ -50,34 +46,57 @@ def write_show(
     cat: Catalog, pid: str, show_url: str, title: str, root: Path, resolver: str, ttl: int = LIST_FOR
 ) -> dict[str, Path]:
     """Writes (or refreshes) a show's .strm files; returns each episode's file by its link. title is the show's
-    folder; its episodes are named after the show without the folder's number ("Dark (2)": "Dark S01E01"). An
-    episode already written under another name keeps its file: a renamed file is a new item to Jellyfin."""
+    folder; its episodes are named after the show without the folder's number ("Dark (2)": "Dark S01E01").
+
+    - An episode already written under another name keeps its file: a renamed file is a new item to Jellyfin.
+    - A file never takes another listed episode's place: when the source numbers two episodes the same, the later
+      one gets the next free number in its season.
+    - An episode whose link moved takes the file of the same number whose old link the source no longer lists, so
+      Jellyfin keeps it as the same item (watched, resume point).
+    Each episode's key goes into the folder's episode index (episodes.py), for a link that moves later."""
     show_dir = root / safe(title)
     show_name = re.sub(r" \(\d+\)$", "", safe(title))
-    items = cat.page(show_url, ttl=ttl)
-    seasons = [i for i in items if i["kind"] == "folder"]
-    groups = [(number(s["title"]) or n, cat.page(s["url"], ttl=ttl)) for n, s in enumerate(reversed(seasons), 1)]
-    loose = [i for i in items if i["kind"] == "video"]
-    if loose:
-        groups.append((1 if not seasons else 0, loose))
-    files = {}
-    for season, episodes in groups:
+    listed = episodes.listing(cat, show_url, ttl=ttl)
+    files, renumbered = {}, 0
+    for season in dict.fromkeys(e["season"] for e in listed):
+        eps = [e for e in listed if e["season"] == season]
         folder = show_dir / f"Season {season:02d}"
         folder.mkdir(parents=True, exist_ok=True)
-        there = {}  # an episode's link (as its file has it) -> the file
-        for f in folder.glob("*.strm"):
-            if m := re.search(r"[?&]path=([^&\s]*)", f.read_text()):
+        links = {quote(e["url"], safe="") for e in eps}
+        there: dict[str, Path] = {}  # a listed episode's link (as its file has it) -> the file
+        stale: dict[int, Path] = {}  # an episode number -> a file whose link is no longer listed
+        for f in sorted(folder.glob("*.strm")):
+            m = re.search(r"[?&]path=([^&\s]*)", f.read_text())
+            if m and m.group(1) in links:
                 there[m.group(1)] = f
-        # Listings are newest first; without a number in the title, the oldest is episode 1.
-        for pos, ep in enumerate(reversed([e for e in episodes if e["kind"] == "video"]), 1):
-            n = number(ep["title"]) or pos
-            label = re.sub(r"^(episode|ep)\s*\.?\s*\d+\s*[.:-]?\s*", "", ep["title"], flags=re.I)
-            name = f"{show_name} S{season:02d}E{n:02d}" + (f" - {safe(label)}" if label else "")
-            line = play_line(resolver, pid, ep["url"])
-            target = there.get(quote(ep["url"], safe=""), folder / f"{name}.strm")
+            elif (at := episodes.file_number(f)) and at[0] == season:
+                stale.setdefault(at[1], f)
+        taken = {at[1] for f in there.values() if (at := episodes.file_number(f))}
+        chosen: dict[str, int] = {}  # numbers for episodes without a file: the source's first, then repeats
+        for e in eps:
+            if quote(e["url"], safe="") not in there and e["number"] not in taken:
+                chosen[e["url"]] = e["number"]
+                taken.add(e["number"])
+        for e in eps:
+            if quote(e["url"], safe="") not in there and e["url"] not in chosen:
+                n = e["number"] + 1
+                while n in taken:
+                    n += 1
+                chosen[e["url"]], renumbered = n, renumbered + 1
+                taken.add(n)
+        for e in eps:
+            target = there.get(quote(e["url"], safe=""))
+            if target is None:
+                n, label = chosen[e["url"]], episodes.label(e["title"])
+                name = f"{show_name} S{season:02d}E{n:02d}" + (f" - {safe(label)}" if label else "")
+                target = stale.pop(n, None) or folder / f"{name}.strm"
+            line = play_line(resolver, pid, e["url"])
             if not keep(target, line, pid):
                 target.write_text(line)
-            files[ep["url"]] = target
+            files[e["url"]] = target
+    episodes.Index(root).record(show_url, listed)
+    if renumbered:
+        log.info("%d episode(s) the source numbered twice took the next free number", renumbered)
     return files
 
 
