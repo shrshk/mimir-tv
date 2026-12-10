@@ -225,6 +225,10 @@ shape OverlayState
 shape Reply
   ok: bool
 
+// Why a title didn't play (mimir-tv's /api/jf/why): words a person can act on; "" when the server knows no reason.
+shape WhyReply
+  message: string
+
 // Who this device is to mimir-tv (profiles.py /api/me): "owner" (home), "profile" (another of the house's
 // profiles, picked at home), "friend" (signed in), or "signin" (the friends' address with no session).
 shape Me
@@ -291,6 +295,7 @@ shape Alert
   title: string
   detail: string
   since: string
+  action: string  // what the alert offers to do ("Remove Old Copy"); "" for none
 
 shape CastState
   connected: bool
@@ -349,6 +354,7 @@ fn friendLine(f: Friend): string = [f.enabled ? "" : "Off", f.libraries.length >
 component App
   state query = ""
   state seekTo = 0
+  state failedFor = ""  // the title whose video failed: the player says why over it
   state position = 0
   state sentAt = 0
   state duration = 0
@@ -500,6 +506,7 @@ component App
   // none were found after 10. findSeen is the title whose finished note is gone.
   state findSeen = ""
   derive findProgress = match subFind { case some(r) => r.id == playing.id ? r.progress : 0, case none => 0 }
+  derive playWhy = failedFor == "" or failedFor != playing.id ? "" : pending(whyAsked) ? "Checking why it didn't play…" : match whyAsked { case some(r) => r.message != "" ? r.message : "This title didn't play.", case none => "This title didn't play." }
   derive findLine = match subFind { case some(r) => r.id == playing.id and findSeen != r.id ? r.message : "", case none => "" }
   derive finding = findState == "searching" or findState == "syncing" or findState == "queued"
   // Find CC from a title's or a show's page (the owner's): every search's state, asked again every 3 seconds while
@@ -530,6 +537,8 @@ component App
   derive channels = list.filter(c => c.live)
   mutation reported as shape Reply parallel
   mutation tvAcked as shape Reply parallel
+  mutation whyAsked as shape WhyReply  // why the playing title failed (a moved or dropped episode, the source down)
+  mutation alertActed as shape Reply refreshes alerts  // an alert's action done (an old copy of a show removed)
   mutation alertsCleared as shape Reply refreshes alerts  // seen alerts hidden until their problem comes back  // a phone's play reached this TV (tvlink.py waits for it)
   mutation marked as shape Reply refreshes page, series, home
   mutation forgotten as shape Reply refreshes page, home, liveRecent
@@ -632,6 +641,9 @@ component App
     else if seconds - sentAt >= 10
       sentAt = seconds
       send reported = report(base, playing.id, plays, "progress", seconds, duration, false)
+  action videoFailed(code: string)
+    failedFor = playing.id
+    send whyAsked = whyNot(base, playing.id)
   action paused
     send reported = report(base, playing.id, plays, "progress", position, duration, true)
   action ended
@@ -750,6 +762,8 @@ component App
     send alertsCleared = dismissAlerts(base, [id])
   action clearAlerts
     send alertsCleared = dismissAlerts(base, alerts.map(a => a.id))
+  action actOnAlert(id: string)
+    send alertActed = actOnAlert(base, id)
   action openDoodle
     nav = push(nav, path("doodle"))
   action penDown(e: PointerEvent)
@@ -1004,7 +1018,13 @@ component App
                       seekbackwardOffset=15 seekforwardOffset=30 seekbackward=skipBy(-1) seekforward=skipBy(1)
                       seekto=seekAt nexttrack=skipToNext
                       playsinline=true currentTime=seekTo durationchange=loaded timeupdate=timed pause=paused
-                      ended=ended width="100%" flex=1 min-height=0
+                      ended=ended error=videoFailed width="100%" flex=1 min-height=0
+                  if playWhy != ""
+                    row position="absolute" left=0 right=0 top=(tv ? 48 : 96) justify-content="center" padding="0 24px"
+                      pointer-events="none"
+                      // exact-accept lower-colour-one-scheme
+                      text playWhy testId="play-why" color="#ffffff" background-color="rgba(0, 0, 0, 0.75)"
+                        text-align="center" padding="8px 14px" border-radius=8 font=(tv ? "-exact-title3" : "-exact-body")
                   // The CC line, over the video (Exact's video takes no caption track). On the TV it sits where subtitles
                   // do, near the foot (user, 2026-12-08); remote.js lifts it over the time bar while the bar shows.
                   if cueText != ""
@@ -1769,8 +1789,11 @@ component App
                                 if a.detail != ""
                                   text a.detail font="-exact-subheadline" color="-exact-secondary-label"
                                 if a.since != ""
-                                  text `${a.kind == "show" ? "Failing since" : "Last worked"} ${a.since.slice(0, 10)}` font="-exact-caption1"
+                                  text `${a.kind == "show" or a.kind == "copy" ? "Failing since" : "Last worked"} ${a.since.slice(0, 10)}` font="-exact-caption1"
                                     color="-exact-secondary-label"
+                                if a.action != ""
+                                  button press=actOnAlert(a.id) testId=`act-${a.id}` buttonStyle="bordered" disabled=pending(alertActed)
+                                    text a.action
                               button press=dismissAlert(a.id) aria-label="Dismiss" testId=`dismiss-${a.id}`
                                 image "symbol:close"
                   else if e.name == "onApps"

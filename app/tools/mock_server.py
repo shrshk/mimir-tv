@@ -109,6 +109,7 @@ def on_apps(title: str, year: int, why: str = "") -> dict:
 
 FORGOTTEN: set[str] = set()  # off Continue watching
 DISMISSED: set[str] = set()  # alerts cleared on the Alerts page
+GONE: set[str] = set()  # titles whose video the source no longer has (a test marks them: POST /api/test/gone/<id>)
 SUBBED = {"m5", "e1"}  # titles with English subtitles (CC)
 FINDING: set[str] = set()  # titles CC's Find is looking for
 LIMITED = {"m3"}  # a title Find CC can't search today: the day's downloads are used up
@@ -477,6 +478,9 @@ class Handler(BaseHTTPRequestHandler):
                  "detail": "macOS is blocking mimir-tv from the media folder in Documents.", "since": "2026-12-02T10:00:00+00:00"},
                 {"id": f"show:demo:{SRC_SHOW}", "kind": "show", "title": f"{SRC_SHOW} doesn't play",
                  "detail": "None of the 3 episodes checked played.", "since": "2026-12-03T04:00:00+00:00"},
+                {"id": "copy:demo:The Phantom (Serials)", "kind": "copy", "title": "The Phantom has two copies",
+                 "detail": "“The Phantom (Serials)” no longer plays; “The Phantom” does. Remove the old copy to keep one.",
+                 "since": "2026-12-03T04:00:00+00:00", "action": "Remove Old Copy"},
             ] if a["id"] not in DISMISSED]})  # fmt: skip
         if p == "/api/connectors":
             return self.json({"providers": [{"id": SRC, "name": "Demo source"}], "tvs": ["Living room", "Bedroom"]})
@@ -533,6 +537,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"cues": [{"start": 0, "end": 100000, "text": "Hello there"}]})
         if p.startswith("/api/jf/resume/"):
             return self.json({"start": 20.0 if p.endswith("/m5") else 0.0})
+        if p.startswith("/api/jf/why/"):  # why a title didn't play (jf_routes.why_not)
+            gone = p.rsplit("/", 1)[1] in GONE
+            return self.json({"message": "The source no longer has this episode. If it comes back, it plays again." if gone else ""})
+        if p.startswith("/api/jf/play/") and p.rsplit("/", 1)[1] in GONE:
+            return self.send(404, b"", "text/plain")
         if p.startswith("/api/jf/play/"):
             if (cid := p.rsplit("/", 1)[1]) in dict((c[0], 1) for c in CHANNELS):
                 WATCHED[:] = [cid] + [w for w in WATCHED if w != cid]
@@ -587,6 +596,12 @@ class Handler(BaseHTTPRequestHandler):
             if len(FINDING) > 1:
                 return self.json({"id": item, "state": "queued", "message": "Waiting for another title's subtitles…", "label": ""})
             return self.json({"id": item, "state": "searching", "message": "Looking for English subtitles…", "label": "", "progress": 40})
+        if self.path.startswith("/api/test/gone/"):  # a test: this title's video is gone from its source ("-": none)
+            GONE.clear() if self.path.endswith("/-") else GONE.add(self.path.rsplit("/", 1)[1])
+            return self.send(204, b"", "application/json")
+        if self.path == "/api/alerts/act":  # the old copy removed: its alert is gone
+            DISMISSED.add(json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")["id"])
+            return self.send(204, b"", "application/json")
         if self.path == "/api/alerts/dismiss":
             DISMISSED.update(json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")["ids"])
             return self.send(204, b"", "application/json")

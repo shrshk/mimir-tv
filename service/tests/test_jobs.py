@@ -88,3 +88,24 @@ def test_a_change_of_languages_runs_the_jobs_that_read_them_one_after_another(tm
     settings.save({"onapps": False}, tmp_path)  # On my apps off
     jobs.pause(app_jobs.WHOLE_CATALOGUE, True)  # paused stays paused
     assert reruns.start() == ["tv1-index", "tv1-iptv"] and done(2) == ["index", "iptv"]
+
+
+def test_shows_jellyfin_never_matched_are_looked_up_a_few_a_run_and_not_again_for_a_month(tmp_path):
+    class Fake:
+        def __init__(self):
+            self.asked = []
+
+        def unmatched_shows(self, library_id):
+            return [{"Id": f"s{n}", "Name": f"Show {n}"} for n in range(5)]
+
+        def identify(self, show):
+            self.asked.append(show["Id"])
+            return show["Id"] == "s1"
+
+    jf = Fake()
+    assert app_jobs.identify_shows(jf, "lib", tmp_path, batch=2, now=1000.0) == 1  # s1 matched
+    assert app_jobs.identify_shows(jf, "lib", tmp_path, batch=2, now=2000.0) == 0  # the next two
+    assert jf.asked == ["s0", "s1", "s2", "s3"]
+    later = 1000.0 + app_jobs.IDENTIFY_AGAIN + 1
+    app_jobs.identify_shows(jf, "lib", tmp_path, batch=2, now=later)
+    assert jf.asked[4:] == ["s4", "s0"]  # the ones not looked up yet, then those due again

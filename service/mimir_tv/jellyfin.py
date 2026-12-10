@@ -667,6 +667,35 @@ class Jellyfin:
         self._call("POST", f"/Items/{item_id}/RemoteImages/Download", {"type": "Primary", "imageUrl": url})
         return True
 
+    def unmatched_shows(self, library_id: str) -> list[dict]:
+        """A library's shows Jellyfin knows no online id for (no IMDb, TMDB or TVDB id): Find CC, pictures and
+        details have nothing to go by for them."""
+        params = {
+            "ParentId": library_id,
+            "IncludeItemTypes": "Series",
+            "Recursive": "true",
+            "Fields": "ProviderIds,ProductionYear",
+            "userId": self.user(),
+        }
+        items = (self._call("GET", "/Items", params) or {}).get("Items", [])
+        known = ("Imdb", "Tmdb", "Tvdb")
+        return [i for i in items if not any((i.get("ProviderIds") or {}).get(k) for k in known)]
+
+    def identify(self, show: dict) -> bool:
+        """Matches a show to its online entry (Jellyfin's Identify), by its name without the section mimir-tv
+        added ("Dark (English TV shows)" -> "Dark"), only when exactly one result has that name; its pictures are
+        kept. The folder isn't renamed, so the show stays the same item (watched, resume points)."""
+        name = re.sub(r"\s*\([^)]*\)$", "", show.get("Name", "")).strip()
+        if not name:
+            return False
+        info = {"Name": name} | ({"Year": show["ProductionYear"]} if show.get("ProductionYear") else {})
+        hits = self._call("POST", "/Items/RemoteSearch/Series", body={"SearchInfo": info, "ItemId": show["Id"]})
+        same = [h for h in hits or [] if h.get("Name", "").lower() == name.lower()]
+        if len(same) != 1:
+            return False
+        self._call("POST", f"/Items/RemoteSearch/Apply/{show['Id']}", {"replaceAllImages": "false"}, body=same[0])
+        return True
+
     def favourite_show_paths(self) -> list[str]:
         """Where each favourited show's folder is (mirror.py follows the mirrored ones)."""
         params = {

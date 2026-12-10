@@ -61,6 +61,17 @@ tests for a moved link, a repeated number and a dead copy), then 2, 5 and 6.
 - 3: a file never takes another listed episode's place: the later of two episodes with one number gets the next free
   number in its season; a file already holding an episode keeps it.
 
+**Built 2026-12-10 (2, 6).**
+- 2: the daily show check spots a followed show with two copies (the same name, one with "(2)" or its section) where
+  one no longer plays and the other does: its alert says so and offers Remove Old Copy (owner, from this Mac or the
+  tailnet), which moves that folder to the Trash, unfollows it, keeps the whole catalogue from writing it again and
+  rescans Jellyfin. No folder is renamed: Jellyfin is asked to identify a show it never matched (Identify, by the
+  name without its section, only on a unique exact match, pictures kept), 10 a run per provider, each at most once
+  in 30 days (`.identify-tried.json`). Not done: offering the existing show when one of the same name is added.
+- 6: when a title's video fails, the player asks mimir-tv why (`GET /api/jf/why/{id}`: the resolver asked again now)
+  and says it over the video: "The source no longer has this episode…", "The source is down for maintenance…",
+  "The source didn't give a playable link just now…".
+
 ## Subtitles for stream films
 
 **Why.** A film on disk usually comes with its subtitles. A film from a stream source has none, so English films on

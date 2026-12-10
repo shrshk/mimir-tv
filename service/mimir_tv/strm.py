@@ -7,6 +7,7 @@ are left as they are (the resolver reads them as the first provider's)."""
 import json
 import logging
 import re
+import shutil
 from pathlib import Path
 from urllib.parse import quote
 
@@ -172,6 +173,24 @@ def added(root: Path) -> list[str]:
 def removed(root: Path) -> set[str]:
     f = root / REMOVED
     return set(json.loads(f.read_text())) if f.exists() else set()
+
+
+def remove_show(root: Path, title: str, trash: Path) -> None:
+    """A followed show's copy taken out: its folder to trash (as "<title>", or "<title> 2"…), no longer followed,
+    and its page never written again by the whole catalogue (REMOVED)."""
+    shows = followed(root)
+    url = shows.pop(title, None)
+    if url is None:
+        raise KeyError(title)
+    src = root / safe(title)
+    if src.exists():
+        trash.mkdir(parents=True, exist_ok=True)
+        dest, n = trash / safe(title), 2
+        while dest.exists():
+            dest, n = trash / f"{safe(title)} {n}", n + 1
+        shutil.move(src, dest)
+    (root / FOLLOWED).write_text(json.dumps(shows, indent=1, sort_keys=True))
+    (root / REMOVED).write_text(json.dumps(sorted(removed(root) | {url}), indent=1))
 
 
 def add(root: Path, name: str) -> None:

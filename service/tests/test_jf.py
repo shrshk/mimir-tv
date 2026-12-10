@@ -1317,6 +1317,40 @@ def test_a_title_with_no_online_id_takes_a_picture_only_when_its_name_is_unique(
     assert jf.fill_poster("s1") and fake.saved == [("s1", "https://tmdb.example/bb.jpg")]
 
 
+def test_a_show_jellyfin_never_matched_is_identified_only_by_a_unique_exact_name():
+    # 2026-12-08: 403 of 1138 shows had no IMDb id, so Find CC and pictures had nothing to go by.
+    items = {
+        "s1": {"Id": "s1", "Type": "Series", "Name": "Dark (English TV shows)", "ProductionYear": 2017},
+        "s2": {"Id": "s2", "Type": "Series", "Name": "Bigg Boss"},
+        "s3": {"Id": "s3", "Type": "Series", "Name": "Lost", "ProviderIds": {"Imdb": "tt0411008"}},
+    }
+    applied = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        q, p = request.url.params, request.url.path
+        if p == "/Users":
+            return httpx.Response(200, json=[{"Id": "u1", "Policy": {"IsAdministrator": True}}])
+        if p == "/Items" and q.get("ParentId") == "lib1":
+            return httpx.Response(200, json={"Items": list(items.values())})
+        if p == "/Items/RemoteSearch/Series":
+            name = json.loads(request.content)["SearchInfo"]["Name"]
+            hits = {
+                "Dark": [{"Name": "Dark", "ProviderIds": {"Tmdb": "70523"}}, {"Name": "Dark Matter"}],
+                "Bigg Boss": [{"Name": "Bigg Boss"}, {"Name": "Bigg Boss"}],
+            }
+            return httpx.Response(200, json=hits.get(name, []))
+        if p.startswith("/Items/RemoteSearch/Apply/"):
+            applied.append((p.rsplit("/", 1)[1], json.loads(request.content)["Name"], q.get("replaceAllImages")))
+            return httpx.Response(204)
+        return httpx.Response(404)
+
+    jf = Jellyfin("http://jf", "k", transport=httpx.MockTransport(handler))
+    unmatched = jf.unmatched_shows("lib1")
+    assert [s["Id"] for s in unmatched] == ["s1", "s2"]  # the one with an IMDb id is left alone
+    assert jf.identify(unmatched[0]) and not jf.identify(unmatched[1])  # two shows called Bigg Boss: not known
+    assert applied == [("s1", "Dark", "false")]
+
+
 def test_a_title_comes_off_continue_watching(tmp_path):
     jf, c, _ = setup(tmp_path)
     USER_DATA[MOVIE] = {"PlaybackPositionTicks": 9_000_000_000, "Played": False, "PlayCount": 0}

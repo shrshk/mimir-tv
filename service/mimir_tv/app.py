@@ -38,6 +38,8 @@ from mimir_tv.alerts import SHOW_CHECK, ShowHealth, check_shows
 from mimir_tv.alerts import router as alerts_router
 from mimir_tv.catalog import CatalogError, Catalogs
 from mimir_tv.catalog_routes import hidden_libraries, listing, plugin_paths, roots
+from mimir_tv.catalog_routes import libraries as catalog_libraries
+from mimir_tv.strm import remove_show
 from mimir_tv.catalog_routes import router as catalog_router
 from mimir_tv.friends import Invites, Tailscale
 from mimir_tv.friends import router as friends_router
@@ -509,6 +511,7 @@ def main() -> None:
             live_roots=lambda: [str(roots(media_root, entry["id"])["live"]) for entry, _ in catalogs.all()],
             runtime=lambda tmdb_id: streaming.runtime(tmdb_id),  # made below; asked only when a page opens
             direct=lambda link: provider_link(link, port),
+            why=lambda link: why_not_playing(link, port),
             tv_apps=tv_apps,
             open_mimir=lambda host: tvs.get(host).open_mimir_tv(),
             friend_base=lambda: settings.load(config)["friends_address"],
@@ -577,9 +580,28 @@ def main() -> None:
     start_backups(jobs, data, config)
     # What needs a person (the app's Alerts): failing jobs, a media folder mimir-tv cannot use, shows that no longer play.
     health = ShowHealth(data / "mimir-tv.db")
+
+    def remove_copy(pid: str, show: str) -> None:
+        """A show's old copy (an alert's action): its folder to the Trash, then a scan so Jellyfin drops it."""
+        found = catalogs.get(pid)
+        if found is None:
+            raise KeyError(pid)
+        remove_show(roots(media_root, pid)["shows"], show, app_jobs.TRASH)
+        name = catalog_libraries(found[0])["shows"]
+        try:
+            lib = next((x for x in jf.libraries() if x["Name"] == name), None)
+            if lib:
+                jf.scan(lib.get("ItemId"))
+        except JellyfinError as e:  # the copy is gone; Jellyfin's nightly scan drops it then
+            print("scan after removing a copy failed:", e)
+
     routers.append(
         alerts_router(
-            jobs.report, media_root, health, failing_after=lambda: settings.load(config)["alert_after_failures"]
+            jobs.report,
+            media_root,
+            health,
+            failing_after=lambda: settings.load(config)["alert_after_failures"],
+            remove_copy=remove_copy,
         )
     )
     # The owner's admin for friends (the app's Settings > Friends): accounts, libraries, titles, invites.
@@ -660,6 +682,31 @@ def provider_link(link: str, port: int) -> str | None:
         return None
     where = r.headers.get("location", "")
     return where if r.status_code in (301, 302, 303, 307, 308) and where.startswith("https://") else None
+
+
+PLAIN_REASONS = (  # what the resolver said -> what a person can do about it
+    ("no longer has this episode", "The source no longer has this episode. If it comes back, it plays again."),
+    ("down for maintenance", "The source is down for maintenance. Try again later."),
+    ("expired", "This channel's link has expired, and its list doesn't have it any more."),
+    ("no longer listed", "This channel is no longer listed by its source."),
+)
+
+
+def why_not_playing(link: str, port: int) -> str:
+    """Why a .strm file's resolver link doesn't play now, in plain words; "" when it does (the problem is then the
+    player's or Jellyfin's). Asks the resolver the way Jellyfin does."""
+    parts = urlsplit(link)
+    if parts.path != "/play":
+        return ""
+    try:
+        r = httpx.get(f"http://127.0.0.1:{port}/play?{parts.query}", timeout=30, follow_redirects=False)
+    except httpx.HTTPError:
+        return "mimir-tv's player link didn't answer. Try again in a minute."
+    if r.status_code in (301, 302, 303, 307, 308):
+        return ""
+    said = r.reason_phrase.lower()
+    plain = next((words for key, words in PLAIN_REASONS if key in said), "")
+    return plain or "The source didn't give a playable link just now. Try again in a few minutes."
 
 
 def mcp_token(path: Path) -> str:

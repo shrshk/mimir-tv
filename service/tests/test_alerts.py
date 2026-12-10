@@ -6,7 +6,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from mimir_tv.alerts import ShowHealth, check_shows, router
-from mimir_tv.strm import FOLLOWED
+from mimir_tv.strm import FOLLOWED, remove_show
+from mimir_tv.strm import removed as removed_links
 
 DEAD = "https://lan.example/play?p=p1&path=https%3A%2F%2Fsrc.example%2Fgone.mp4"
 LIVE = "https://lan.example/play?p=p1&path=https%3A%2F%2Fsrc.example%2Fhere.mp4"
@@ -130,6 +131,47 @@ def test_a_show_that_stops_playing_sends_one_notice_without_its_name_and_one_whe
         ("mimir-tv: 2 followed shows play again", "Nothing to do."),
     ]
     assert not any("Gone" in t + x for t, x in sent)  # titles stay on the house's devices
+
+
+def test_an_old_copy_of_a_show_that_no_longer_plays_can_be_removed_from_its_alert(tmp_path):
+    # 2026-12-04: the library had two copies of a show; the apps played the old one, which no longer played.
+    root = tmp_path / "shows"
+    root.mkdir()
+    show(root, "Dark", [DEAD] * 3)
+    show(root, "Dark (2)", [LIVE] * 3)
+    show(root, "Gone", [DEAD] * 3)  # no other copy: an ordinary alert, nothing to remove
+    removed = []
+    health = ShowHealth(tmp_path / "m.db")
+    (tmp_path / "media").mkdir()
+    app = FastAPI()
+    app.include_router(router(lambda: [], tmp_path / "media", health, remove_copy=lambda p, s: removed.append((p, s))))
+    c = TestClient(app, client=("127.0.0.1", 5000))  # this Mac
+    check_shows([("p1", root)], health, lambda url: url == LIVE)
+    alerts = {a["id"]: a for a in c.get("/api/alerts").json()["alerts"]}
+    assert set(alerts) == {"copy:p1:Dark", "show:p1:Gone"}
+    assert alerts["copy:p1:Dark"]["title"] == "Dark has two copies"
+    assert alerts["copy:p1:Dark"]["action"] == "Remove Old Copy" and "action" not in alerts["show:p1:Gone"]
+    # Only an alert that is there and offers it; never from a device on the Wi-Fi.
+    assert c.post("/api/alerts/act", json={"id": "show:p1:Gone"}).status_code == 404
+    assert c.post("/api/alerts/act", json={"id": "copy:p1:Dark (2)"}).status_code == 404
+    wifi = TestClient(app, client=("192.168.1.20", 5000))
+    assert wifi.post("/api/alerts/act", json={"id": "copy:p1:Dark"}).status_code == 403
+    assert c.post("/api/alerts/act", json={"id": "copy:p1:Dark"}).status_code == 204
+    assert removed == [("p1", "Dark")]
+    assert set(a["id"] for a in c.get("/api/alerts").json()["alerts"]) == {"show:p1:Gone"}
+
+
+def test_removing_a_copy_moves_its_folder_to_the_trash_and_the_catalogue_never_writes_it_again(tmp_path):
+    root, trash = tmp_path / "shows", tmp_path / "Trash"
+    root.mkdir()
+    show(root, "Dark", [DEAD])
+    (trash / "Dark").mkdir(parents=True)  # something of that name is in the Trash already
+    remove_show(root, "Dark", trash)
+    assert not (root / "Dark").exists() and (trash / "Dark 2" / "Season 01").is_dir()
+    assert "Dark" not in json.loads((root / FOLLOWED).read_text())
+    assert removed_links(root) == {"https://src.example/Dark"}
+    with pytest.raises(KeyError):
+        remove_show(root, "Dark", trash)
 
 
 def test_a_shows_folder_macos_blocks_fails_the_check(tmp_path):

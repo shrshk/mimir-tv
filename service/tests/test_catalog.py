@@ -18,7 +18,7 @@ from jobkit import Jobs
 
 from mimir_tv import checks, mirror, settings
 from mimir_tv import jobs as app_jobs
-from mimir_tv.app import create_app
+from mimir_tv.app import create_app, why_not_playing
 from mimir_tv.catalog import Catalog, CatalogError, Catalogs, Job, node_id
 from mimir_tv.catalog_routes import hidden_libraries, listing, plugin_paths
 from mimir_tv.catalog_routes import router
@@ -513,6 +513,30 @@ def test_a_season_the_source_moved_plays_again_and_keeps_its_files(home, cat, tm
         "Dark S01E01.strm",
         "Dark S01E02 - Lies.strm",
     ]
+
+
+def test_a_title_that_wont_play_says_why_in_words_a_person_can_act_on(home, cat, tmp_path):
+    # 2026-12-04: the player said only "500"; nobody could tell a moved file from a broken server.
+    media = tmp_path / "media"
+    files = write_show(cat, "tv1", SHOW, "Dark", media / "tv1", "http://air:8724")
+    host = httpx.MockTransport(lambda r: httpx.Response(404 if r.url.path == "/dark/s2e1.mp4" else 206))
+    server = start_resolver(
+        home, 0, "127.0.0.1", shows_root=lambda pid: media / pid, probe=httpx.Client(transport=host)
+    )
+    port = server.server_address[1]
+    try:
+        assert why_not_playing(files[EP.format(s=1, e=1)].read_text().strip(), port) == ""  # it plays
+        cat.pages[S2] = []  # the source dropped it
+        assert why_not_playing(files[EP.format(s=2, e=1)].read_text().strip(), port) == (
+            "The source no longer has this episode. If it comes back, it plays again."
+        )
+        cat.pages[S1] = []
+        cat.pages[SHOW] = []
+        dead = write_movie("tv1", channel(time.time() - 60), "Sports 1", tmp_path, "http://air:8724")
+        assert "expired" in why_not_playing(dead.read_text().strip(), port)
+    finally:
+        server.shutdown()
+    assert why_not_playing("http://air:8724/elsewhere", port) == ""
 
 
 def test_files_already_there_are_left_alone(tmp_path):

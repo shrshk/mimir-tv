@@ -894,6 +894,16 @@ test "Home leads with a big card for the first title to continue, and it plays"
   clock data
   expect state stream.url == "http://127.0.0.1:8790/api/jf/play/m5"
 
+test "a title that won't play says why over the player"
+  request POST "/api/test/gone/m5" expect 204
+  clock data
+  tap "hero-play"
+  clock settle
+  clock until state failedFor == "m5" within 10
+  clock data
+  expect text "play-why" == "The source no longer has this episode. If it comes back, it plays again."
+  request POST "/api/test/gone/-" expect 204
+
 test "on a TV, the player has the whole screen"
   prefer platform tvos
   clock data
@@ -911,6 +921,17 @@ test "on a TV, an episode in Continue watching opens its show"
   tap "tv-resume-e2"
   clock data
   expect state series.id == "s1"
+
+test "an old copy of a show that no longer plays is removed from its alert"
+  clock data
+  tap "alerts"
+  clock data
+  expect text "alert-title-copy:demo:The Phantom (Serials)" == "The Phantom has two copies"
+  expect tree missing "act-job:new-episodes"
+  tap "act-copy:demo:The Phantom (Serials)"
+  clock data
+  expect tree missing "alert-copy:demo:The Phantom (Serials)"
+  expect tree has "alert-job:new-episodes"
 
 test "seen alerts are dismissed one at a time or all at once"
   clock data

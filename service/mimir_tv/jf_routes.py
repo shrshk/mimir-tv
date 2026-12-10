@@ -393,6 +393,7 @@ def router(
     fetch: Callable[[str], str] | None = None,
     runtime: Callable[[str], int] = lambda tmdb_id: 0,
     direct: Callable[[str], str | None] = lambda link: None,
+    why: Callable[[str], str] = lambda link: "",
     tv_apps: TvLink | None = None,
     open_mimir: Callable[[str], bool] | None = None,
     friend_base: Callable[[], str] = lambda: "",
@@ -408,7 +409,8 @@ def router(
     mimir tv apps listening on TVs (tvlink.py), where Play on TV goes first; open_mimir(TV address): opens the app on
     a TV in Settings over ADB (False: not installed there). friend_base: the friends' address, where a friend's
     Chromecast on Tailscale fetches what they cast. finder: CC's "Find English
-    subtitles" (subtitles.py), at the home door only."""
+    subtitles" (subtitles.py), at the home door only. why: a .strm file's resolver link → why it doesn't play now,
+    in words a person can act on ("" when it plays)."""
     api = APIRouter()
 
     def mine(item_id: str) -> None:
@@ -859,6 +861,16 @@ def router(
         if link:
             return RedirectResponse(link, 302)
         return RedirectResponse(play_source(probed(item)) + "&mt=" + bearer(request), 302)
+
+    @api.get("/api/jf/why/{id}")
+    def why_not(id: str = Path(pattern=ID)):
+        """Why a title didn't play, for the player to say: a provider's title asks its source again now; "" for
+        anything else (the player's own message then)."""
+        item = guard(jf.item, id)
+        src = ((item.get("MediaSources") or [{}])[0]).get("Path") or ""
+        if not (item.get("Path") or "").endswith(".strm") or not src.startswith(("http://", "https://")):
+            return {"message": ""}
+        return {"message": why(src)}
 
     @api.get("/api/jf/app")
     def app_ids():

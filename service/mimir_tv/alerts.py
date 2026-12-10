@@ -17,10 +17,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from mimir_tv.strm import followed
+from mimir_tv.wizard import allowed
 
 FAILING_AFTER = 2
 SAMPLE = 3  # episodes played a show, from its first, middle and last files
@@ -113,20 +114,51 @@ class ShowHealth:
                     c.execute("DELETE FROM show_health WHERE provider = ? AND show = ?", (provider, show))
 
     def alerts(self) -> list[dict]:
+        """A show that doesn't play; or, when another copy of it does (the same name, another section or "(2)"),
+        the old copy, with an action that removes it (remove_copy)."""
         with sqlite3.connect(self.db) as c:
             rows = c.execute(
-                "SELECT provider, show, checked, failing_since FROM show_health WHERE failing_since != '' ORDER BY show"
+                "SELECT provider, show, checked, failed, failing_since FROM show_health ORDER BY show"
             ).fetchall()
-        return [
-            {
-                "id": f"show:{provider}:{show}",
-                "kind": "show",
-                "title": f"{show} doesn't play",
-                "detail": f"None of the {checked} episodes checked played: the source has moved or removed them.",
-                "since": since,
-            }
-            for provider, show, checked, since in rows
-        ]
+        playing = {
+            (p, base_name(s).lower()): s for p, s, checked, failed, since in rows if not since and failed < checked
+        }
+        out = []
+        for provider, show, checked, _, since in rows:
+            if not since:
+                continue
+            other = playing.get((provider, base_name(show).lower()))
+            if other:
+                out.append(
+                    {
+                        "id": f"copy:{provider}:{show}",
+                        "kind": "copy",
+                        "title": f"{base_name(show)} has two copies",
+                        "detail": f"“{show}” no longer plays; “{other}” does. Remove the old copy to keep one.",
+                        "since": since,
+                        "action": "Remove Old Copy",
+                    }
+                )
+                continue
+            out.append(
+                {
+                    "id": f"show:{provider}:{show}",
+                    "kind": "show",
+                    "title": f"{show} doesn't play",
+                    "detail": f"None of the {checked} episodes checked played: the source has moved or removed them.",
+                    "since": since,
+                }
+            )
+        return out
+
+    def forget(self, provider: str, show: str) -> None:
+        with sqlite3.connect(self.db) as c:
+            c.execute("DELETE FROM show_health WHERE provider = ? AND show = ?", (provider, show))
+
+
+def base_name(show: str) -> str:
+    """A show's name without what tells two copies apart: "Dark (2)", "Dark (English TV shows)" -> "Dark"."""
+    return re.sub(r"\s*\([^)]*\)$", "", show).strip()
 
 
 class Dismissed:
@@ -212,13 +244,19 @@ def check_shows(
     return dead
 
 
+class Act(BaseModel):
+    id: str = Field(max_length=500)
+
+
 def router(
     report: Callable[[], list[dict]],
     media_root: Path,
     health: ShowHealth,
     failing_after: Callable[[], int] = lambda: FAILING_AFTER,
+    remove_copy: Callable[[str, str], None] | None = None,
 ) -> APIRouter:
-    """failing_after: failed runs in a row before a job's alert (Settings: alert_after_failures)."""
+    """failing_after: failed runs in a row before a job's alert (Settings: alert_after_failures). remove_copy(provider,
+    show): takes a show's old copy out (its folder to the Trash; Jellyfin rescans), for a "copy" alert's action."""
     api = APIRouter()
     dismissed = Dismissed(health.db)
 
@@ -234,5 +272,18 @@ def router(
     def dismiss(body: Dismiss):
         """Hides alerts the owner has seen, until their problem is fixed and comes back."""
         dismissed.dismiss(current(), set(body.ids))
+
+    @api.post("/api/alerts/act", status_code=204, dependencies=[Depends(allowed)])
+    def act(body: Act):
+        """Does what an alert offers (its "action"): only for an alert that is there now, never for a made-up id."""
+        alert = next((a for a in current() if a["id"] == body.id and a.get("action")), None)
+        if alert is None or remove_copy is None:
+            raise HTTPException(404, "That alert is gone or has nothing to do")
+        _, provider, show = alert["id"].split(":", 2)
+        try:
+            remove_copy(provider, show)
+        except (KeyError, OSError) as e:
+            raise HTTPException(409, "The copy couldn't be removed") from e
+        health.forget(provider, show)
 
     return api

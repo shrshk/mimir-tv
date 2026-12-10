@@ -1,9 +1,11 @@
 """mimir-tv's scheduled jobs, each run recorded with jobkit in mimir-tv's own database; the jobs page reads
 GET /api/jobs."""
 
+import json
 import re
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -32,7 +34,35 @@ ON_MY_APPS = "on-my-apps"
 # is through, and is done well within this. One wait at a time; a re-read takes seconds.
 REINDEX_AFTER = 300  # seconds
 FAVOURITE_POSTERS = 20  # favourites without a picture looked up online a run
+IDENTIFY = 10  # shows Jellyfin never matched, looked up online a run (per provider)
+IDENTIFY_AGAIN = 30 * 86400  # a show that found no unique match is looked up again after this long
+TRIED = ".identify-tried.json"  # in a provider's shows folder: show id -> when it was last looked up
 REINDEX: dict = {"timer": None}
+
+
+def identify_shows(jf: Jellyfin, library_id: str, root: Path, batch: int = IDENTIFY, now: float | None = None) -> int:
+    """A few of a library's shows Jellyfin never matched to an online id, matched by a unique exact name
+    (Jellyfin.identify); each is looked up at most once every IDENTIFY_AGAIN. Returns how many were matched."""
+    now = time.time() if now is None else now
+    f = root / TRIED
+    tried = json.loads(f.read_text()) if f.exists() else {}
+    try:
+        shows = jf.unmatched_shows(library_id)
+    except JellyfinError as e:  # never fails the run: new episodes are what it is for
+        print("unmatched shows not read:", e)
+        return 0
+    due = [s for s in shows if s["Id"] not in tried or now - tried[s["Id"]] > IDENTIFY_AGAIN]
+    due = sorted(due, key=lambda s: tried.get(s["Id"], 0))[:batch]  # never looked up first, then the longest ago
+    matched = 0
+    for show in due:
+        tried[show["Id"]] = now
+        try:
+            matched += jf.identify(show)
+        except JellyfinError as e:
+            print("identify failed:", e)
+    if due:
+        f.write_text(json.dumps(tried))
+    return matched
 
 
 def reindex_soon(jf: Jellyfin) -> None:
@@ -62,7 +92,7 @@ def define(jobs: Jobs) -> None:
 def new_episodes(jobs: Jobs, catalogs: Catalogs, jf: Jellyfin, media_root: Path, resolver: str) -> int:
     """New episodes of every provider's followed shows into their folders, then a scan so Jellyfin lists them."""
     with jobs.run(NEW_EPISODES) as run:
-        found = pictures = 0
+        found = pictures = identified = 0
         for entry, cat in catalogs.all():
             root = roots(media_root, entry["id"])["shows"]
             new = refresh_shows(cat, entry["id"], root, resolver)
@@ -74,12 +104,19 @@ def new_episodes(jobs: Jobs, catalogs: Catalogs, jf: Jellyfin, media_root: Path,
                     reindex_soon(jf)
             found += new
             pictures += posters
+            lib = next((x for x in jf.libraries() if x["Name"] == libraries(entry)["shows"]), None)
+            if lib and lib.get("ItemId"):
+                identified += identify_shows(jf, lib["ItemId"], root)
         for item_id in jf.posterless_favourites()[:FAVOURITE_POSTERS]:  # then Jellyfin's online sources
             try:
                 pictures += jf.fill_poster(item_id)
             except JellyfinError as e:
                 print("poster failed:", e)
-        run.summary = f"{found} new episode{'s' if found != 1 else ''}" + (f", {pictures} posters" if pictures else "")
+        run.summary = (
+            f"{found} new episode{'s' if found != 1 else ''}"
+            + (f", {pictures} posters" if pictures else "")
+            + (f", {identified} shows matched" if identified else "")
+        )
         return found
 
 

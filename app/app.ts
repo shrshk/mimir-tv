@@ -472,7 +472,12 @@ const sources: Sources = {
   // The TVs mimir-tv starts Jellyfin on (Settings' names), and starting one there.
   // What needs a person on the server (alerts.py): failing jobs, the media folder, shows that no longer play.
   dismissAlerts: async ([base, ids]) => send(base, 'POST', '/api/alerts/dismiss', { ids }),
-  loadAlerts: async ([base]) => (await get<{ alerts: { id: string; kind: string; title: string; detail: string; since: string }[] }>(base, '/api/alerts')).alerts,
+  actOnAlert: async ([base, id]) => send(base, 'POST', '/api/alerts/act', { id }),
+  whyNot: async ([base, id]) => get<{ message: string }>(base, `/api/jf/why/${encodeURIComponent(id)}`),
+  loadAlerts: async ([base]) =>
+    (await get<{ alerts: { id: string; kind: string; title: string; detail: string; since: string; action?: string }[] }>(base, '/api/alerts')).alerts.map(
+      (a) => ({ ...a, action: a.action ?? '' }),
+    ),
   loadTvs: async ([base]) => (await get<{ tvs?: string[] }>(base, '/api/connectors')).tvs ?? [],
   playOnTv: async ([base, id, tv]) => send(base, 'POST', '/api/jf/tv', { id, tv }),
   // Chromecast (modules/apple/Cast.swift): whether a cast session is on, and casting a title from where it was left.
