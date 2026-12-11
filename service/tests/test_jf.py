@@ -1388,16 +1388,16 @@ def test_the_iphone_gets_a_titles_subtitles_inside_its_stream_so_full_screen_sho
     subbed(monkeypatch)
     _, c, _ = setup(tmp_path)
     to = lambda id_, **q: c.get(f"/api/jf/play/{id_}", params=q, follow_redirects=False).headers["location"]
-    # Asked with subs=1: Jellyfin's HLS with the first CC choice as a WebVTT track, the film copied as it is.
+    # Asked with subs=1: Jellyfin's HLS with the first CC choice as a WebVTT track.
     carried = to(SUBBED, subs=1)
     assert carried.startswith(f"/jf/Videos/{SUBBED}/master.m3u8?")
-    assert "SubtitleMethod=Hls&SubtitleStreamIndex=3" in carried and "AllowVideoStreamCopy=true" in carried
-    assert "VideoBitrate=20000000" in carried  # copied, at a declared rate (its own is not known here)
+    assert "SubtitleMethod=Hls&SubtitleStreamIndex=3" in carried and "AllowVideoStreamCopy=false" in carried
+    assert "VideoBitrate=8000000" in carried  # its own rate is not known here
     assert to(SUBBED).startswith(f"/jf/Videos/{SUBBED}/stream?static=true")  # other players: as before
-    # The iPhone always gets HLS, the film copied as it is: one route (its player refused some MP4s played directly).
+    # The iPhone always gets HLS: one route (its player refused some MP4s played directly).
     plain = to(MOVIE, subs=1)
-    assert plain.startswith(f"/jf/Videos/{MOVIE}/master.m3u8?") and "AllowVideoStreamCopy=true" in plain
-    assert "SubtitleMethod" not in plain and "VideoBitrate=20000000" in plain
+    assert plain.startswith(f"/jf/Videos/{MOVIE}/master.m3u8?") and "AllowVideoStreamCopy=false" in plain
+    assert "SubtitleMethod" not in plain
     assert to(MOVIE).startswith(f"/jf/Videos/{MOVIE}/stream?static=true")  # other players: as before
 
 
@@ -1458,24 +1458,32 @@ def test_each_play_and_video_request_leaves_one_line_saying_what_was_answered_ne
     assert not any("secret" in x or "mt=" in x or MOVIE in x for x in lines)
 
 
-def test_the_iphones_copy_declares_the_films_real_bitrate_so_its_player_waits_for_each_part(tmp_path, monkeypatch):
+def test_the_iphones_picture_is_made_again_so_each_piece_is_where_its_playlist_says(tmp_path, monkeypatch):
+    # 2026-12-10: a streamed episode copied as it was came in 718 pieces of about 4.3 s, while Jellyfin's playlist
+    # (it can't see a stream's cut points ahead) said 518 of 6 s: the phone's clock ran up to 20 minutes off the
+    # picture (sound off, "39 s left" at the end, no Up Next). Made again, the picture is cut every 6 s.
     film = item(MOVIE, "Family Film 4K", "Movie")
     film["MediaSources"][0]["MediaStreams"] = [
-        {"Type": "Video", "Codec": "h264", "BitRate": 3_500_000},
+        {"Type": "Video", "Codec": "hevc", "BitRate": 3_500_000},
         {"Type": "Audio", "Codec": "aac", "BitRate": 128_000},
     ]
     monkeypatch.setitem(ITEMS, MOVIE, film)
     _, c, _ = setup(tmp_path)
     to = c.get(f"/api/jf/play/{MOVIE}", params={"subs": 1}, follow_redirects=False).headers["location"]
-    assert "AllowVideoStreamCopy=true" in to  # still copied
-    assert "VideoBitrate=3675000" in to and "AudioBitrate=128000" in to  # 5% above the source: Jellyfin copies
+    assert "AllowVideoStreamCopy=false" in to and "VideoCodec=h264" in to and "AllowVideoStreamCopy=true" not in to
+    # Its real rates, so the playlist says them: at Jellyfin's 256 kbit/s the iPhone's player gave up on each part.
+    assert "VideoBitrate=3500000" in to and "AudioBitrate=128000" in to
+
+    film["MediaSources"][0]["MediaStreams"][0]["BitRate"] = 40_000_000
+    to = c.get(f"/api/jf/play/{MOVIE}", params={"subs": 1}, follow_redirects=False).headers["location"]
+    assert "VideoBitrate=12000000" in to  # a phone needs no more
 
     film["MediaSources"][0]["MediaStreams"] = [{"Type": "Video", "Codec": "h264"}, {"Type": "Audio", "Codec": "aac"}]
     to = c.get(f"/api/jf/play/{MOVIE}", params={"subs": 1}, follow_redirects=False).headers["location"]
-    assert "VideoBitrate=20000000" in to  # not known: a safe high rate, never Jellyfin's 256 kbit/s
+    assert "VideoBitrate=8000000" in to  # not known: a rate a phone shows well, never Jellyfin's 256 kbit/s
 
 
-def test_the_iphone_gets_surround_sound_mixed_to_stereo_and_the_picture_still_copied(tmp_path, monkeypatch):
+def test_the_iphone_gets_surround_sound_mixed_to_stereo(tmp_path, monkeypatch):
     # 2026-12-09: an episode with 5.1 AAC copied as it was: the iPhone's player read the playlists and never asked
     # for a part. Every title it played had two channels.
     show = item(MOVIE, "Family Show 5.1", "Episode")
@@ -1486,7 +1494,7 @@ def test_the_iphone_gets_surround_sound_mixed_to_stereo_and_the_picture_still_co
     monkeypatch.setitem(ITEMS, MOVIE, show)
     _, c, _ = setup(tmp_path)
     to = c.get(f"/api/jf/play/{MOVIE}", params={"subs": 1}, follow_redirects=False).headers["location"]
-    assert "AllowVideoStreamCopy=true" in to and "VideoCodec=h264" in to  # the picture: no work for the Air
+    assert "AllowVideoStreamCopy=false" in to and "VideoCodec=h264" in to
     assert "AllowAudioStreamCopy" not in to and "TranscodingMaxAudioChannels=2" in to and "AudioCodec=aac" in to
 
     show["MediaSources"][0]["MediaStreams"][1]["Channels"] = 2  # stereo: copied as before

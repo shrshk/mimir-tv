@@ -284,15 +284,18 @@ def passed_on(r) -> Iterator[bytes]:
         r.close()
 
 
-# A copy whose bitrate Jellyfin doesn't know (a stream it read only in part) still declares one: high enough that
-# Jellyfin copies anything a phone plays, and the iPhone's player waits long enough for each part.
-UNKNOWN_RATE = 20_000_000
+# The iPhone's picture, made again: its rate when Jellyfin doesn't know the source's (a stream it read only in part),
+# and the most a phone needs.
+PHONE_RATE = 8_000_000
+PHONE_MAX_RATE = 12_000_000
 
 
 def play_source(item: dict, subtitle: int | None = None, hls: bool = False) -> str:
-    """The player's link. hls (the iPhone): always Jellyfin's HLS, the picture and sound copied as they are when they
-    would have played directly (no work for the Air): the iPhone's player refused some MP4s played directly that it
-    played as HLS (2026-12-08, an episode whose file the Mac's player played), so the iPhone gets one route.
+    """The player's link. hls (the iPhone): always Jellyfin's HLS (the iPhone's player refused some MP4s played
+    directly that it played as HLS, 2026-12-08), the picture made again as H.264 on the Air's video chip.
+    A copied picture can only be cut where the source has a whole frame; for a stream Jellyfin can't see those ahead,
+    so its playlist said 518 pieces of 6 s where the copy made 718 of about 4.3 s, and the phone's clock ran up to
+    20 minutes off the picture (2026-12-10). Made again, the picture gets a whole frame every 6 s.
     subtitle: a text subtitle track carried inside that stream as WebVTT (the iPhone's player shows a stream's own
     subtitles, in full screen and in its menu, never a file beside it)."""
     src = (item.get("MediaSources") or [{}])[0]
@@ -304,26 +307,24 @@ def play_source(item: dict, subtitle: int | None = None, hls: bool = False) -> s
     direct = bool(containers & DIRECT_CONTAINERS) and video in DIRECT_VIDEO and audio in DIRECT_AUDIO
     if subtitle is not None or hls:
         carried = f"&SubtitleMethod=Hls&SubtitleStreamIndex={subtitle}" if subtitle is not None else ""
-        if direct:
-            # The copy's real bitrates, so its playlist says them: without them Jellyfin declared 256 kbit/s for a
-            # 3.7 Mbit/s episode, and the iPhone's player, timing each part by that, gave up on the first part again
-            # and again (2026-12-08). The video's a little above the source's, so Jellyfin still copies it.
-            vb = next((s.get("BitRate") for s in streams if s.get("Type") == "Video"), None) or src.get("Bitrate")
-            ab = next((s.get("BitRate") for s in streams if s.get("Type") == "Audio"), None)
-            # Surround sound mixed to stereo (a little work for the Air, the picture still copied): the iPhone's
-            # player read the playlists of a 5.1 AAC episode copied as it was and never asked for a part (2026-12-09).
-            channels = next((s.get("Channels") for s in streams if s.get("Type") == "Audio"), None) or 2
-            sound = (
-                "&AudioCodec=aac&TranscodingMaxAudioChannels=2&AudioBitrate=192000"
-                if channels > 2
-                else f"&AudioCodec={audio}&AllowAudioStreamCopy=true" + (f"&AudioBitrate={int(ab)}" if ab else "")
-            )
-            return (
-                f"/jf/Videos/{item['Id']}/master.m3u8?MediaSourceId={sid}&VideoCodec={video}{sound}"
-                f"&AllowVideoStreamCopy=true&SegmentContainer=mp4&MinSegments=1"
-                f"&VideoBitrate={int(vb * 1.05) if vb else UNKNOWN_RATE}{carried}"
-            )
-        return play_source(item) + carried
+        # The real rates, so the playlist says them: without them Jellyfin declared 256 kbit/s for a 3.7 Mbit/s
+        # episode, and the iPhone's player, timing each part by that, gave up on the first part again and again
+        # (2026-12-08).
+        vb = next((s.get("BitRate") for s in streams if s.get("Type") == "Video"), None) or src.get("Bitrate")
+        ab = next((s.get("BitRate") for s in streams if s.get("Type") == "Audio"), None)
+        # Surround sound mixed to stereo: the iPhone's player read the playlists of a 5.1 AAC episode copied as it
+        # was and never asked for a part (2026-12-09).
+        channels = next((s.get("Channels") for s in streams if s.get("Type") == "Audio"), None) or 2
+        sound = (
+            f"&AudioCodec={audio}&AllowAudioStreamCopy=true" + (f"&AudioBitrate={int(ab)}" if ab else "")
+            if channels <= 2 and audio in DIRECT_AUDIO and audio
+            else "&AudioCodec=aac&TranscodingMaxAudioChannels=2&AudioBitrate=192000"
+        )
+        return (
+            f"/jf/Videos/{item['Id']}/master.m3u8?MediaSourceId={sid}&VideoCodec=h264&AllowVideoStreamCopy=false"
+            f"{sound}&SegmentContainer=mp4&MinSegments=1"
+            f"&VideoBitrate={min(int(vb), PHONE_MAX_RATE) if vb else PHONE_RATE}{carried}"
+        )
     if direct:
         return f"/jf/Videos/{item['Id']}/stream?static=true&MediaSourceId={sid}"
     return (
