@@ -10,6 +10,7 @@ The tools call mimir-tv's own routes in-process, so they search, play and add ex
 import asyncio
 import hmac
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -17,6 +18,7 @@ import httpx
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
+from mimir_tv.alerts import plain
 from mimir_tv.hls import from_tailnet
 from mimir_tv.streaming import APPS
 from mimir_tv.tv import TvError
@@ -35,6 +37,52 @@ TV_APPS = {a.package: a.name for a in APPS} | {
 }
 
 ASK_FIRST = "Call whats_on_tv first; if something is playing, ask the user before changing it."
+JF_ID = re.compile(r"[0-9a-f]{32}")
+ONE_TITLE = {
+    "type": "object",
+    "properties": {"jellyfin_id": {"type": "string", "description": "from search's library or now_playing"}},
+    "required": ["jellyfin_id"],
+}
+# Helping when something goes wrong: read-only, so an assistant can look before it tells the user what to do.
+HELP_TOOLS = [
+    {
+        "name": "now_playing",
+        "description": "Everything playing now in the house: Jellyfin on any device (TVs, phones), and casts and "
+        "phone plays streaming through mimir-tv that Jellyfin may not list. idle is true only when nothing plays. "
+        "Check it before suggesting anything that interrupts playback.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "why_not_playing",
+        "description": "Why a library title doesn't play, in plain words (a provider's title asks its source now). "
+        "An empty answer means mimir-tv sees nothing wrong with its source.",
+        "inputSchema": ONE_TITLE,
+    },
+    {
+        "name": "alerts",
+        "description": "The house's open alerts (the app's Alerts): jobs failing again and again, followed shows that "
+        "stopped playing, two copies of a show, a media folder mimir-tv can't use. Each has what to do.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "health",
+        "description": "Whether each part works now, as the Settings page checks it: Jellyfin, providers, the "
+        "resolver, TMDB, each TV, Kodi. Each has ok, detail and the fix when it doesn't.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "jobs",
+        "description": "mimir-tv's scheduled jobs (new episodes, guides, backups …): each one's last run, failures in "
+        "a row and next run, and the subtitle searches (Find CC) running now.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "subtitles",
+        "description": "A library title's subtitles: the tracks it has, and where a Find CC search for English "
+        "subtitles is (idle, searching, syncing, done, none).",
+        "inputSchema": ONE_TITLE,
+    },
+]
 TOOLS = [
     {
         "name": "search",
@@ -248,7 +296,7 @@ TOOLS = [
             "properties": {"jellyfin_id": {"type": "string"}},
         },
     },
-]
+] + HELP_TOOLS
 
 
 def lean(i: dict) -> dict:
@@ -446,7 +494,55 @@ def router(token: str, tv_now: Callable[..., dict] | None = None) -> APIRouter:
             out["unavailable"] = ["library"]
         return out
 
+    async def help_tool(app, name: str, a: dict) -> Any:
+        if name in ("why_not_playing", "subtitles"):
+            id_ = str(a.get("jellyfin_id") or "")
+            if not JF_ID.fullmatch(id_):
+                raise ToolError("jellyfin_id is 32 letters and digits (search's library or now_playing gives it)")
+        if name == "now_playing":
+            return await call(app, "GET", "/api/jf/playing-now")
+        if name == "why_not_playing":
+            said = (await call(app, "GET", f"/api/jf/why/{id_}"))["message"]
+            return {"message": said or "mimir-tv sees nothing wrong with its source. Ask which device and when."}
+        if name == "alerts":
+            found = (await call(app, "GET", "/api/alerts"))["alerts"]
+            keep = ("title", "detail", "since", "action")
+            return [{k: x[k] for k in keep if x.get(k)} for x in found] or "No alerts."
+        if name == "health":
+            return [
+                {"part": x["name"], "ok": x["ok"], "detail": x["detail"]} | ({"fix": x["fix"]} if x.get("fix") else {})
+                for x in await call(app, "GET", "/api/settings/checks")
+            ]
+        if name == "jobs":
+            report = await call(app, "GET", "/api/jobs")
+            return {
+                "jobs": [
+                    {
+                        "name": j["name"],
+                        "what": j["description"],
+                        "paused": j["paused"],
+                        "running": j["running"],
+                        "last": (j.get("last") or {}).get("status", ""),
+                        "error": plain((j.get("last") or {}).get("error") or ""),  # a signed link never shown
+                        "failures_in_a_row": j["failures_in_a_row"],
+                        "last_ok": j.get("last_ok") or "",
+                        "next_run": j.get("next_run") or "",
+                    }
+                    for j in report["jobs"]
+                ],
+                "finding_subtitles": [x.get("title", "") for x in report["on_demand"]["running"]],
+            }
+        tracks = (await call(app, "GET", f"/api/jf/subtitles/{id_}"))["tracks"]
+        try:
+            find = await call(app, "GET", f"/api/jf/subtitles/{id_}/find")
+            search = {"state": find["state"], "message": find["message"]}
+        except ToolError:
+            search = {"state": "unavailable", "message": "Find CC is not set up on this Mac"}
+        return {"tracks": [t["label"] for t in tracks], "find_cc": search}
+
     async def run(app, name: str, a: dict) -> Any:
+        if name in {t["name"] for t in HELP_TOOLS}:
+            return await help_tool(app, name, a)
         if name == "search":
             if len((a.get("query") or "").strip()) < 2:
                 raise ToolError("query needs at least 2 characters")
@@ -591,7 +687,10 @@ def router(token: str, tv_now: Callable[..., dict] | None = None) -> APIRouter:
                     "protocolVersion": asked if asked in VERSIONS else VERSIONS[0],
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "mimir-tv", "version": "0.1.0"},
-                    "instructions": "Find and play movies, shows and live TV on the living-room TV. " + ASK_FIRST,
+                    "instructions": "Find and play movies, shows and live TV on the living-room TV. "
+                    + ASK_FIRST
+                    + " When something doesn't work, look first: now_playing, why_not_playing, alerts, health, "
+                    "jobs, subtitles.",
                 },
             )
         if method == "ping":

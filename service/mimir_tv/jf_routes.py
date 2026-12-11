@@ -274,6 +274,9 @@ def cue_text(text: str) -> str:
     return "\n".join(line.strip() for line in CUE_MARKUP.sub("", text).replace("\\N", "\n").split("\n")).strip()
 
 
+STREAM_RECENT = 90  # seconds after its last request that a title still counts as playing (an HLS player asks often)
+
+
 def passed_on(r) -> Iterator[bytes]:
     """Jellyfin's answer, chunk by chunk, closed however the player's request ends: read to its end, or walked away
     from (an HLS player cancels requests all the time). A close left to a background task ran only for a finished
@@ -1124,15 +1127,78 @@ def router(
             raise HTTPException(502, str(e)) from e
         return {"playing": item.get("Name")}
 
-    def relay(path: str, request: Request, extra: dict | None = None) -> Response:
+    # What streams through here now, by title: a cast or a phone's play Jellyfin may not list as playing (a cast's
+    # video goes through /cast/ with mimir-tv's key; 2026-12-10 a restart cut one nothing reported).
+    streams: dict[str, dict] = {}
+
+    def streamed(path: str, via: str) -> str:
+        id_ = path.split("/")[1] if path.startswith("Videos/") and path.count("/") >= 2 else ""
+        if id_:
+            s = streams.setdefault(id_, {"via": via, "open": 0, "last": 0.0})
+            s["via"], s["last"] = via, time.monotonic()
+        return id_
+
+    def counted(body: Iterator[bytes], id_: str) -> Iterator[bytes]:
+        """A long answer (a cast's whole film) is playing while it is open, however long ago it began."""
+        if not id_:
+            yield from body
+            return
+        streams[id_]["open"] += 1
+        try:
+            yield from body
+        finally:
+            streams[id_]["open"] -= 1
+            streams[id_]["last"] = time.monotonic()
+
+    def relay(path: str, request: Request, extra: dict | None = None, via: str = "app") -> Response:
         if not PASSABLE.fullmatch(path):
             raise HTTPException(404)
         if request.method == "HEAD":
             return headers_of(path, request, extra)
+        id_ = streamed(path, via)
         headers = {k: v for k, v in request.headers.items() if k.lower() in ("range", "if-range")}
         r = guard(jf.raw, "/" + path, dict(request.query_params), headers)
         out = {k: v for k, v in r.headers.items() if k.lower() in PASS_HEADERS} | (extra or {})
-        return StreamingResponse(passed_on(r), status_code=r.status_code, headers=out)
+        return StreamingResponse(counted(passed_on(r), id_), status_code=r.status_code, headers=out)
+
+    @api.get("/api/jf/playing-now")
+    def playing_now():
+        """Everything playing now, for an assistant and before a restart: Jellyfin's sessions on every device, and
+        what streams through mimir-tv (casts, phones) whether or not Jellyfin lists it. idle: nothing at all."""
+        sessions = [
+            {
+                "device": x.get("DeviceName", ""),
+                "app": x.get("Client", ""),
+                "title": x["NowPlayingItem"].get("Name", ""),
+                "show": x["NowPlayingItem"].get("SeriesName", ""),
+                "paused": bool((x.get("PlayState") or {}).get("IsPaused")),
+                "minute": round(((x.get("PlayState") or {}).get("PositionTicks") or 0) / 6e8),
+                "jellyfin_id": x["NowPlayingItem"].get("Id", ""),
+            }
+            for x in guard(jf.playing)
+        ]
+        now = time.monotonic()
+        live = []
+        for id_, st in list(streams.items()):
+            ago = now - st["last"]
+            if not st["open"] and ago > STREAM_RECENT:
+                if ago > 3600:
+                    del streams[id_]
+                continue
+            try:
+                title = jf.item(id_).get("Name", "")
+            except JellyfinError:
+                title = ""
+            live.append(
+                {
+                    "jellyfin_id": id_,
+                    "title": title,
+                    "via": st["via"],
+                    "open": st["open"] > 0,
+                    "seconds_ago": 0 if st["open"] else round(ago),
+                }
+            )
+        return {"idle": not sessions and not live, "jellyfin": sessions, "streams": live}
 
     def headers_of(path: str, request: Request, extra: dict | None) -> Response:
         """A HEAD: what a GET would answer, without its body. Jellyfin is asked for the first byte and let go at once,
@@ -1160,6 +1226,7 @@ def router(
             except JellyfinError as e:
                 raise HTTPException(404) from e
         if SUBTITLE_PIECE.fullmatch(path) and request.method == "GET":
+            streamed(path, "app")
             return subtitle_piece(path, request)
         return relay(path, request, CAST_CORS if friend() else None)  # a friend's Chromecast reads HLS cross-site
 
@@ -1253,6 +1320,6 @@ def router(
     def cast_relay(path: str, request: Request):
         """/jf/ for a Chromecast: only what was cast, with CORS."""
         casting(path)
-        return relay(path, request, CAST_CORS)
+        return relay(path, request, CAST_CORS, via="cast")
 
     return api

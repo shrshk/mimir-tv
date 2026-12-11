@@ -790,6 +790,12 @@ class Jellyfin:
         tvs = [x for x in self.tv_sessions() if on_tv(x, host) and (not device or x.get("DeviceName") == device)]
         return max(tvs, key=lambda x: x.get("LastActivityDate") or "", default=None)
 
+    def playing(self) -> list[dict]:
+        """Every Jellyfin session playing now, on any device and any app (a phone reporting its plays, a TV app)."""
+        return [
+            x for x in self._call("GET", "/Sessions", {"ActiveWithinSeconds": "120"}) or [] if x.get("NowPlayingItem")
+        ]
+
     def tv_playing(self, host: str = "") -> dict | None:
         """The Jellyfin TV app's session while it plays something (with a host, on the TV at that address). Reading
         what plays needs no remote control: Wholphin reports none while playing, so this asks for the user's sessions,

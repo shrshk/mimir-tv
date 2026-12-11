@@ -198,7 +198,9 @@ are files readable by you only.
 - **An assistant can use it (MCP)**: `POST /mcp` lets an MCP client such as OpenClaw search, check what the TV
   shows, play on the TV, and use My list. Tools: search, whats_on_tv, play_on_tv, live_now, whats_new, trending,
   add_to_jellyfin, my_list, add_to_my_list, remove_from_my_list; for recommendations, recommend, taste, history,
-  candidates, find_titles, similar_to, title_details and feedback (👍/👎). mimir-tv has no model: the assistant
+  candidates, find_titles, similar_to, title_details and feedback (👍/👎); to help when something goes wrong (read
+  only), now_playing (everything playing, casts too: idle before a restart), why_not_playing, alerts, health, jobs
+  and subtitles. mimir-tv has no model: the assistant
   does the judging and shows its picks in its own chat, and writes to mimir-tv only when you say so (My list,
   👍/👎). A ready-made OpenClaw skill for daily picks is in mimir-claw. A provider's titles come with `provider`
   and `id`, which play_on_tv and add_to_jellyfin take back; My list takes `jellyfin_id`s. live_now asks each provider that has live

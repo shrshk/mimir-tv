@@ -3,7 +3,12 @@ import time
 
 import httpx
 from fastapi.testclient import TestClient
+from jobkit import Jobs
 
+from mimir_tv import jobs as app_jobs
+from mimir_tv import wizard
+from mimir_tv.alerts import ShowHealth
+from mimir_tv.alerts import router as alerts_router
 from mimir_tv.app import create_app, mcp_token
 from mimir_tv.jellyfin import Jellyfin
 from mimir_tv.jf_routes import router as jf_router
@@ -11,14 +16,15 @@ from mimir_tv.mcp_server import router
 from mimir_tv.streaming import Streaming, pick
 from mimir_tv.streaming import router as streaming_router
 from mimir_tv.tv import Tv, TvError
-from tests.test_jf import ITEMS, MOVIE, TV_APP, USER_DATA, fake, item
+from mimir_tv.vault import Vault
+from tests.test_jf import ITEMS, MOVIE, PHONE_APP, SUBBED, TV_APP, USER_DATA, fake, item, subbed
 from tests.test_streaming import FakeTmdb
 
 TOKEN = "t" * 43
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 
 
-def setup(tmp_path, tv_now=None, opened=None, providers=()):
+def setup(tmp_path, tv_now=None, opened=None, providers=(), extra=(), why=lambda link: ""):
     jf = Jellyfin("http://jf", "secret-key", transport=httpx.MockTransport(fake))
     streaming = Streaming(
         "eyJtok", tmp_path / "m.db", pick("netflix,prime,peacock"), transport=httpx.MockTransport(FakeTmdb().handler)
@@ -27,9 +33,10 @@ def setup(tmp_path, tv_now=None, opened=None, providers=()):
     app = create_app(
         jf,
         tmp_path / "picks",
-        jf_router(jf, None, "https://lan.example"),
+        jf_router(jf, None, "https://lan.example", why=why),
         streaming_router(streaming, open_app),
         router(TOKEN, tv_now),
+        *extra,
         connectors={"providers": list(providers)},
         hosts=[],  # as when running: only its own names (the tools call the app in-process by one)
     )
@@ -145,9 +152,7 @@ def test_whats_new_lists_episodes_the_library_added_lately_and_leaves_out_older_
     monkeypatch.setitem(USER_DATA, "k1", {"IsFavorite": True})  # a show on My list
     new, failed = tool(setup(tmp_path), "whats_new")
     assert not failed and "my_list" not in new  # no providers: no My list from them
-    assert [(e["jellyfin_id"], e["show"], e["episode"]) for e in new["library"]] == [
-        ("e3", "Flash Gordon", "S09E03")
-    ]
+    assert [(e["jellyfin_id"], e["show"], e["episode"]) for e in new["library"]] == [("e3", "Flash Gordon", "S09E03")]
     assert [e["episode"] for e in tool(setup(tmp_path), "whats_new", days=10)[0]["library"]] == ["S09E03", "S09E02"]
 
 
@@ -194,3 +199,84 @@ def test_a_provider_is_only_ever_one_set_up_here(tmp_path):
     for bad in ("../settings/restart?", "p1/../../settings/providers/p1?", "p2"):
         text, failed = tool(c, "add_to_jellyfin", provider=bad, id="node1", title="A show")
         assert failed and "no such provider" in text, bad
+
+
+def test_now_playing_sees_a_cast_jellyfin_doesnt_list_and_says_idle_only_when_nothing_plays(tmp_path, monkeypatch):
+    # 2026-12-10: a restart cut a show cast from the phone; Jellyfin listed nothing playing.
+    clock = [1000.0]
+    monkeypatch.setattr("mimir_tv.jf_routes.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("tests.test_jf.SESSIONS", [])
+    c = setup(tmp_path)
+    now, _ = tool(c, "now_playing")
+    assert now == {"idle": True, "jellyfin": [], "streams": []}
+    c.post("/api/jf/cast", json={"id": MOVIE})
+    assert c.get(f"/cast/Videos/{MOVIE}/stream", params={"static": "true"}).status_code == 200
+    clock[0] += 60
+    now, _ = tool(c, "now_playing")
+    assert now["idle"] is False and now["jellyfin"] == []
+    assert now["streams"] == [
+        {"jellyfin_id": MOVIE, "title": "Family Film 4K", "via": "cast", "open": False, "seconds_ago": 60}
+    ]
+    clock[0] += 60  # no request for two minutes: stopped
+    assert tool(c, "now_playing")[0]["idle"] is True
+    # A phone that reports its play to Jellyfin.
+    film = {"Id": MOVIE, "Name": "Family Film 4K", "RunTimeTicks": 1}
+    monkeypatch.setattr("tests.test_jf.SESSIONS", [PHONE_APP | {"NowPlayingItem": film, "PlayState": {}}])
+    now, _ = tool(c, "now_playing")
+    assert now["idle"] is False and [x["title"] for x in now["jellyfin"]] == ["Family Film 4K"]
+
+
+def test_why_not_playing_says_the_sources_reason_or_that_nothing_is_wrong_with_it(tmp_path, monkeypatch):
+    show = item(MOVIE, "Family Show", "Episode", Path="/media/shows/x.strm")
+    show["MediaSources"][0]["Path"] = "https://lan.example/play?p=p1&path=gone"
+    monkeypatch.setitem(ITEMS, MOVIE, show)
+    gone = "The source no longer has this episode."
+    c = setup(tmp_path, why=lambda link: gone if "gone" in link else "")
+    assert tool(c, "why_not_playing", jellyfin_id=MOVIE) == ({"message": gone}, False)
+    show["MediaSources"][0]["Path"] = "https://lan.example/play?p=p1&path=here"
+    said, _ = tool(c, "why_not_playing", jellyfin_id=MOVIE)
+    assert said["message"].startswith("mimir-tv sees nothing wrong")
+    text, failed = tool(c, "why_not_playing", jellyfin_id="../api/alerts")
+    assert failed and "32 letters" in text
+
+
+def test_alerts_and_jobs_say_what_fails_without_a_signed_link(tmp_path):
+    failing = {
+        "name": "p1-guide",
+        "description": "Guide: listings",
+        "paused": False,
+        "failures_in_a_row": 3,
+        "last": {"status": "failed", "error": "fetch https://src.example/x?token=s3cret failed"},
+        "last_ok": "2026-12-02T10:00:00+00:00",
+    }
+    (tmp_path / "media").mkdir()
+    jobs = Jobs(tmp_path / "mimir-tv.db", "mimir-tv")
+    app_jobs.define(jobs)
+    finding = [{"id": "b" * 32, "title": "A Film", "state": "syncing", "message": "", "progress": 50}]
+    c = setup(
+        tmp_path,
+        extra=(
+            alerts_router(lambda: [failing], tmp_path / "media", ShowHealth(tmp_path / "h.db")),
+            app_jobs.router(jobs, lambda: finding),
+        ),
+    )
+    alerts, _ = tool(c, "alerts")
+    assert [a["title"] for a in alerts] == ["Guide has failed 3 times in a row"]
+    assert "s3cret" not in json.dumps(alerts) and "id" not in alerts[0]
+    report, _ = tool(c, "jobs")
+    assert report["finding_subtitles"] == ["A Film"] and report["jobs"]
+    assert {"name", "what", "last", "error", "failures_in_a_row", "next_run"} <= set(report["jobs"][0])
+
+
+def test_health_gives_each_parts_check_and_its_fix(tmp_path):
+    down = httpx.MockTransport(lambda request: httpx.Response(503))
+    checks = wizard.router(tmp_path / "config", tmp_path / "w.db", Vault(tmp_path / "w.db", lambda: b"k" * 32), down)
+    parts, failed = tool(setup(tmp_path, extra=(checks,)), "health")
+    assert not failed and parts[0]["part"] == "Jellyfin" and parts[0]["ok"] is False and parts[0]["fix"]
+
+
+def test_subtitles_lists_a_titles_tracks_and_where_find_cc_is(tmp_path, monkeypatch):
+    subbed(monkeypatch)
+    found, _ = tool(setup(tmp_path), "subtitles", jellyfin_id=SUBBED)
+    assert found["tracks"][0].startswith("English") and len(found["tracks"]) == 3
+    assert found["find_cc"]["state"] == "unavailable"  # no finder on this Mac
