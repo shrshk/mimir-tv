@@ -359,6 +359,35 @@ test "search finds people and the stream source's own titles"
   clock data
   expect tree has "found-Metropolis"
 
+test "while the stream sources still search, search says so, then shows their rows"
+  hold fetch "http://127.0.0.1:8790/api/p/"
+  tap "tab-search"
+  clock settle
+  tap "search"
+  clock settle
+  type "search" "metro"
+  clock data
+  expect tree has "sources-searching"
+  expect tree missing "found-Metropolis"
+  release fetch "http://127.0.0.1:8790/api/p/"
+  clock data
+  expect tree missing "sources-searching"
+  expect tree has "found-Metropolis"
+
+test "a source's page that is still loading shows it loads, not the page opened before"
+  clock data
+  tap "src-Flash Gordon"
+  clock data
+  expect tree has "item-Season 2"
+  hold fetch "http://127.0.0.1:8790/api/p/"
+  tap "item-Season 1"
+  clock data
+  // The new page says it loads (the show's page under it, hidden, keeps its own until Back).
+  expect tree has "folder-loading"
+  release fetch "http://127.0.0.1:8790/api/p/"
+  clock data
+  expect tree has "item-Episode 2"
+
 test "live tv lists the channels with what is on, filters to favourites and a category, and plays one"
   tap "tab-live"
   clock data

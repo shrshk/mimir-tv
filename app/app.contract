@@ -67,6 +67,9 @@ shape SourceRow
   items: SourceCard[]
 
 shape Folder
+  // The folder asked for: a page still showing the one before checks it (a resource keeps its last value while the
+  // next loads).
+  node: string
   title: string
   items: SourceCard[]
   episodic: bool
@@ -269,6 +272,7 @@ shape FriendsPage
 
 // "Play on TV" as it reaches the app on a TV (tvlink.py): seq is when it came, state "linked" or "ended".
 shape LibraryPage
+  id: string
   title: string
   cards: Card[]
 
@@ -1489,8 +1493,15 @@ component App
                                     TvPoster(card=c, testId=`hit-${c.id}`, focused=focusCard(c.title, c.sub), first=false, opened=follow(cardHref("search", c)))
                                   else
                                     Poster(card=c, href=cardHref("search", c), testId=`hit-${c.id}`)
-                              for r in found key=r.key
-                                SourceShelf(row=r, prefix="found", aim=aimSource)
+                              // A stream source's own search can take many seconds (the site's, the first time a word is
+                              // searched): say it is still looking, and show no rows from the search before.
+                              if current(found)
+                                for r in found key=r.key
+                                  SourceShelf(row=r, prefix="found", aim=aimSource)
+                              else
+                                row gap=10 align-items="center" padding="12px 16px" testId="sources-searching"
+                                  progress aria-label="Searching" width=20 height=20
+                                  text "Searching your stream sources…" font="-exact-subheadline" color="-exact-secondary-label"
                   else if e.name == "mylist"
                     if list.length == 0 and current(list)
                       EmptyState(symbol="symbol:heart", title="Nothing Saved",
@@ -1663,6 +1674,9 @@ component App
                   else if e.name == "library"
                     if failed(libPage)
                       EmptyState(symbol="symbol:alert", title="Can't Open", message="mimir-tv didn't answer.")
+                    else if libPage.id != e.params.id
+                      column flex=1 align-items="center" justify-content="center" testId="library-loading"
+                        progress aria-label="Loading"
                     else if libPage.cards.length == 0 and not pending(libPage)
                       EmptyState(symbol="symbol:alert", title="Nothing Here", message="This library has no titles yet.")
                     else
@@ -1864,6 +1878,10 @@ component App
                   else if e.name == "folder"
                     if failed(folder)
                       EmptyState(symbol="symbol:alert", title="Can't Open", message="The stream source didn't answer.")
+                    else if folder.node != e.params.node
+                      // A resource keeps its last value while the next loads: the folder opened before, until then.
+                      column flex=1 align-items="center" justify-content="center" testId="folder-loading"
+                        progress aria-label="Loading"
                     else
                       scroll id=`content-${e.id}` flex=1 min-height=0 testId="folder"
                         if folder.jfId != "" or folder.episodic

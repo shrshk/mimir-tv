@@ -221,7 +221,7 @@ const sources: Sources = {
   // Your library: the account's Jellyfin libraries (id ""), then a library's or a folder's titles.
   loadLibrary: async ([base, id]) => {
     const r = await get<{ title: string; items: Raw[] }>(base, `/api/jf/browse?id=${encodeURIComponent(id)}`);
-    return { title: r.title, cards: r.items.map(card(base)) };
+    return { id, title: r.title, cards: r.items.map(card(base)) };
   },
   // The owner's admin for friends (friends.py): their accounts, what each sees, invites.
   loadFriends: async ([base]) => {
@@ -636,12 +636,16 @@ const sources: Sources = {
     const p = node.split('~')[0];
     const look = (n: string) =>
       get<{ title: string; items: RawSource[] }>(base, `/api/p/${encodeURIComponent(p)}/browse?node=${encodeURIComponent(n)}`);
-    const d = await look(node);
     const showNode = given(show) || node;
-    const showTitle = showNode === node ? d.title : (await look(showNode)).title;
+    // The folder and its show at once (two of the site's pages, each can be slow), not one after the other.
+    const [d, showTitle] = await Promise.all([
+      look(node),
+      showNode === node ? Promise.resolve('') : look(showNode).then((x) => x.title),
+    ]);
     // jfId: the folder's own title in Jellyfin (a show already added), so My list can take it.
     return {
-      title: d.title, items: d.items.map(sourceCard(base)), episodic: episodic(d.items), show: showNode, showTitle,
+      node, title: d.title, items: d.items.map(sourceCard(base)), episodic: episodic(d.items), show: showNode,
+      showTitle: showNode === node ? d.title : showTitle,
       jfId: (d as { jf_id?: string }).jf_id ?? '',
       p,
     };
