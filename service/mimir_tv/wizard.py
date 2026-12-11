@@ -26,14 +26,14 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel, Field
-
 import qrcode
 import qrcode.image.svg
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from jobkit import offsite as shared_offsite
 from jobkit import prereqs as shared_prereqs
+from markdown_it import MarkdownIt
+from pydantic import BaseModel, Field
 
 from mimir_tv import backup, checks, settings
 from mimir_tv.catalog import Catalogs
@@ -46,6 +46,49 @@ from mimir_tv.tv import Tv, TvError
 from mimir_tv.vault import Vault
 
 SETTINGS_PAGE = Path(__file__).parent / "static" / "settings.html"
+GUIDE = Path(__file__).parent / "static" / "guide.md"
+# The guide as a page, made here: no script, nothing fetched from elsewhere, styled like Settings.
+GUIDE_PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>mimir-tv guide</title>
+<style>
+  :root { --bg:#000; --card:#181818; --ink:#f5f5f5; --mute:#a3a3a3; --line:#2a2a2a; --link:#8fb8ff; }
+  * { box-sizing:border-box; }
+  body { margin:0 auto; background:var(--bg); color:var(--ink); font:15px/1.55 -apple-system, system-ui, sans-serif;
+         padding:env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + 24px); max-width:760px; }
+  header { display:flex; align-items:center; gap:12px; padding:12px 0; }
+  header a { color:var(--mute); text-decoration:none; font-size:14px; }
+  header b { flex:1; font-size:14px; color:var(--mute); font-weight:400; }
+  h1 { font-size:24px; margin:8px 0 4px; } h2 { font-size:19px; margin:28px 0 8px; padding-top:12px;
+  border-top:1px solid var(--line); } h3 { font-size:16px; margin:20px 0 6px; }
+  a { color:var(--link); } code { font:13px ui-monospace, Menlo, monospace; background:var(--card); padding:1px 5px;
+  border-radius:5px; } li { margin:4px 0; }
+  .table { overflow-x:auto; } table { border-collapse:collapse; width:100%; font-size:14px; margin:8px 0; }
+  th, td { text-align:left; vertical-align:top; padding:7px 8px; border-bottom:1px solid var(--line); }
+  th { color:var(--mute); font-weight:600; } td:first-child { white-space:nowrap; }
+  @media (max-width:560px) { td:first-child { white-space:normal; } }
+</style>
+</head>
+<body>
+<header><b>mimir-tv</b><a href="settings">Settings</a><a href="./">Home</a></header>
+<main>BODY</main>
+</body>
+</html>
+"""
+
+
+def guide_html() -> str:
+    """The guide (static/guide.md) as a page; each table can scroll sideways on a phone."""
+    body = MarkdownIt("commonmark").enable("table").render(GUIDE.read_text())
+    body = body.replace("<table>", '<div class="table"><table>').replace("</table>", "</table></div>")
+    return GUIDE_PAGE.replace("BODY", body)
+
+
 SCHEMA = """CREATE TABLE IF NOT EXISTS setup_steps (
     step TEXT PRIMARY KEY,  -- a step's key, or 'finished' once the wizard is locked
     state TEXT NOT NULL,    -- done | skipped
@@ -471,6 +514,11 @@ def router(
         return {"restarting": True}
 
     # Settings.
+    @api.get("/guide")
+    def guide_page():
+        """How everything works, for the house: linked from Settings. Nothing secret is in it."""
+        return HTMLResponse(guide_html(), headers={"Cache-Control": "no-cache"})
+
     @api.get("/settings")
     def settings_page():
         return FileResponse(SETTINGS_PAGE, headers={"Cache-Control": "no-cache"})

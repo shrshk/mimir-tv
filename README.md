@@ -307,6 +307,12 @@ Report a security problem privately through GitHub's "Report a vulnerability" on
 
 MIT, see [LICENSE](LICENSE).
 
+## Guide
+
+How everything works, for the house, and what to do when something doesn't:
+[service/mimir_tv/static/guide.md](service/mimir_tv/static/guide.md). mimir-tv also serves it at `/guide`, linked
+from Settings.
+
 ## Architecture
 
 What runs where, the main paths, and a code map: [docs/architecture.md](docs/architecture.md).

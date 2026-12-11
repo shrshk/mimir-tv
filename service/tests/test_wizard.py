@@ -383,3 +383,12 @@ def test_the_video_step_picks_the_macs_chip_only_when_it_passes_a_test_and_the_p
     )
     assert c.post("/api/setup/video", json={"chip": False}).status_code == 200  # the owner's choice stands
     assert jf.encoding["EnableHardwareEncoding"] is False and jf.encoding["HardwareAccelerationType"] == "videotoolbox"
+
+
+def test_the_guide_is_a_page_linked_from_settings_with_nothing_fetched_from_elsewhere(tmp_path):
+    c, *_ = setup(tmp_path)
+    page = c.get("/guide")
+    assert page.status_code == 200 and "<h1>How mimir-tv works</h1>" in page.text
+    assert '<div class="table"><table>' in page.text and "<th>Job</th>" in page.text  # its tables are tables
+    assert "<script" not in page.text and 'src="http' not in page.text
+    assert 'href="guide"' in c.get("/settings").text
