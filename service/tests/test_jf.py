@@ -707,7 +707,7 @@ def test_home_rows_continue_watching_next_up_and_new_episodes(tmp_path, monkeypa
     new = rows["new"][0]
     assert (new["sub"], new["thumb"]) == (
         "The Traitors (Telugu) · S01E07",
-        "/jf/Items/s1/Images/Primary?maxHeight=480&quality=85",
+        "/jf/Items/s1/Images/Primary?maxHeight=720&quality=90",
     )
     # One row failing leaves the others.
     monkeypatch.setattr("tests.test_jf.NEXT_UP", None)
@@ -820,7 +820,7 @@ def test_search_finds_people_by_name_and_a_persons_page_lists_their_titles(tmp_p
     # Every word of the search is in the name; people with nothing in the library are left out; most titles first.
     people = c.get("/api/jf/people", params={"q": "prabhas"}).json()
     assert [(x["id"], x["name"], x["count"]) for x in people] == [(PRABHAS, "Prabhas", 2)]
-    assert people[0]["thumb"] == f"/jf/Items/{PRABHAS}/Images/Primary?maxHeight=480&quality=85"
+    assert people[0]["thumb"] == f"/jf/Items/{PRABHAS}/Images/Primary?maxHeight=720&quality=90"
     assert [x["name"] for x in c.get("/api/jf/people", params={"q": "Deepika"}).json()] == ["Deepika Padukone"]
     assert c.get("/api/jf/people", params={"q": "prabhas padukone"}).json() == []  # Jellyfin's loose match: not one
     assert c.get("/api/jf/people", params={"q": "x"}).json() == []  # too short to mean a name
@@ -849,12 +849,12 @@ def test_a_movie_page_has_its_details_and_the_librarys_titles_like_it(tmp_path):
             "name": "Prabhas",
             "role": "Actor",
             "as": "Bhairava",
-            "thumb": f"/jf/Items/{PRABHAS}/Images/Primary?maxHeight=240&quality=85",
+            "thumb": f"/jf/Items/{PRABHAS}/Images/Primary?maxHeight=320&quality=90",
         },
         {"id": DEEPIKA, "name": "Deepika Padukone", "role": "Actor", "as": "Sumathi", "thumb": ""},
         {"id": "", "name": "Nag Ashwin", "role": "Director", "as": "", "thumb": ""},
     ]
-    assert page["backdrop"] == f"/jf/Items/{FILM}/Images/Backdrop?maxWidth=1280&quality=85"
+    assert page["backdrop"] == f"/jf/Items/{FILM}/Images/Backdrop?maxWidth=1920&quality=90"
     assert [m["title"] for m in page["more"]] == ["Salaar"]
     # Jellyfin failing the titles like it still shows the page; an id that is not one is refused before Jellyfin.
     other = c.get("/api/jf/title", params={"id": LIKE_IT}).json()
@@ -1020,12 +1020,12 @@ def test_cards_carry_what_wholphins_rows_show_and_watched_can_be_set_either_way(
     _, c, _ = setup(tmp_path)
     film = c.get("/api/jf/title", params={"id": FILM}).json()
     assert (film["wide"], film["minutes"], film["played"]) == (
-        f"/jf/Items/{FILM}/Images/Backdrop?maxWidth=780&quality=85",
+        f"/jf/Items/{FILM}/Images/Backdrop?maxWidth=1280&quality=90",
         60,
         True,
     )
     pilot = c.get("/api/jf/title", params={"id": EP1}).json()
-    assert (pilot["wide"], pilot["played"]) == (f"/jf/Items/{EP1}/Images/Primary?maxWidth=780&quality=85", False)
+    assert (pilot["wide"], pilot["played"]) == (f"/jf/Items/{EP1}/Images/Primary?maxWidth=1280&quality=90", False)
     assert c.get("/api/jf/title", params={"id": LIKE_IT}).json()["wide"] == ""  # a poster only: no wide picture
 
     assert c.post("/api/jf/watched", json={"id": EP1, "on": True}).json() == {"played": True}
@@ -1053,7 +1053,7 @@ def test_a_shows_page_has_its_details_seasons_next_episode_and_episodes_with_the
         8.0,
         "Two episodes.",
     )
-    assert show["backdrop"] == f"/jf/Items/{SHOW}/Images/Backdrop?maxWidth=1280&quality=85"
+    assert show["backdrop"] == f"/jf/Items/{SHOW}/Images/Backdrop?maxWidth=1920&quality=90"
     assert [(x["name"], x["n"]) for x in show["seasons"]] == [("Season 1", 1)]
     assert (show["next"]["id"], show["next"]["title"]) == (EP2, "Second")  # the main button plays it
     assert [(e["season"], e["n"], e["title"], e["played"], e["progress"], e["cc"]) for e in show["episodes"]] == [

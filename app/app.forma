@@ -5,3 +5,7 @@ icons
   // can be fetched (not a plain download arrow, which would read as downloading the video). Drawn alike everywhere.
   icon.cc = icon(svg "icons/cc.svg")
   icon.ccget = icon(svg "icons/cc-get.svg")
+  // A TV (play on the TV, cast), and watched: a check in a circle, filled once watched.
+  icon.tv = icon(svg "icons/tv.svg")
+  icon.watched = icon(svg "icons/watched.svg")
+  icon.watchedfill = icon(svg "icons/watched-fill.svg")

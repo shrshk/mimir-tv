@@ -144,15 +144,23 @@ def named(q: str, i: dict) -> bool:
     return all(has(w) for w in words(q) if len(w) > 1)
 
 
+# Picture sizes Jellyfin scales to (and caches): sharp on a 3x iPhone and on a TV, where a poster is drawn larger
+# than a phone's. A channel's logo stays smaller.
+POSTER = "maxHeight=720&quality=90"
+WIDE = "maxWidth=1280&quality=90"
+BACKDROP = "maxWidth=1920&quality=90"
+FACE = "maxHeight=320&quality=90"
+
+
 def wide(i: dict) -> str:
     """A landscape picture for Wholphin-style wide rows (Continue watching): a movie's or show's backdrop, an
     episode's, a video's or a channel's own picture (a still); "" when there is only a poster."""
     if i.get("BackdropImageTags"):
-        return f"/jf/Items/{i['Id']}/Images/Backdrop?maxWidth=780&quality=85"
+        return f"/jf/Items/{i['Id']}/Images/Backdrop?{WIDE}"
     if i.get("Type") in ("Episode", "Video", "TvChannel") and (i.get("ImageTags") or {}).get("Primary"):
-        return f"/jf/Items/{i['Id']}/Images/Primary?maxWidth=780&quality=85"
+        return f"/jf/Items/{i['Id']}/Images/Primary?{WIDE}"
     if i.get("ParentBackdropItemId") and i.get("ParentBackdropImageTags"):
-        return f"/jf/Items/{i['ParentBackdropItemId']}/Images/Backdrop?maxWidth=780&quality=85"
+        return f"/jf/Items/{i['ParentBackdropItemId']}/Images/Backdrop?{WIDE}"
     return ""
 
 
@@ -206,9 +214,9 @@ def card(i: dict) -> dict:
         "type": i.get("Type"),
         "sub": sub,
         "desc": i.get("Overview") or "",
-        "thumb": f"/jf/Items/{i['Id']}/Images/Primary?maxHeight=480&quality=85"
+        "thumb": f"/jf/Items/{i['Id']}/Images/Primary?{POSTER}"
         if i.get("ImageTags", {}).get("Primary")
-        else f"/jf/Items/{i['SeriesId']}/Images/Primary?maxHeight=480&quality=85"  # an episode without its own
+        else f"/jf/Items/{i['SeriesId']}/Images/Primary?{POSTER}"  # an episode without its own
         if i.get("SeriesId") and i.get("SeriesPrimaryImageTag")
         else "",
         "progress": round(100 * pos / i["RunTimeTicks"]) if pos and i.get("RunTimeTicks") else 0,
@@ -711,16 +719,14 @@ def router(
                     "name": p["Name"],
                     "role": p["Type"],
                     "as": p.get("Role") or "",
-                    "thumb": f"/jf/Items/{p['Id']}/Images/Primary?maxHeight=240&quality=85"
+                    "thumb": f"/jf/Items/{p['Id']}/Images/Primary?{FACE}"
                     if p.get("Id") and p.get("PrimaryImageTag")
                     else "",
                 }
                 for p in [x for x in people if x.get("Type") == "Actor"][:8]
                 + [x for x in people if x.get("Type") == "Director"]
             ],
-            "backdrop": f"/jf/Items/{id}/Images/Backdrop?maxWidth=1280&quality=85"
-            if i.get("BackdropImageTags")
-            else "",
+            "backdrop": f"/jf/Items/{id}/Images/Backdrop?{BACKDROP}" if i.get("BackdropImageTags") else "",
         }
 
     @api.get("/api/jf/home")

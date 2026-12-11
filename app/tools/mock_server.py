@@ -125,7 +125,7 @@ COLOURS = [(0x7A, 0x28, 0xFE), (0x2E, 0x86, 0xAB), (0xC0, 0x39, 0x2B), (0x27, 0x
 
 
 def thumb(i: str) -> str:
-    return f"/jf/Items/{i}/Images/Primary?maxHeight=480&quality=85"
+    return f"/jf/Items/{i}/Images/Primary?maxHeight=720&quality=90"
 
 
 def film(f: tuple, progress: int = 0) -> dict:

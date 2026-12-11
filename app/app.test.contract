@@ -319,15 +319,14 @@ test "watched and my list change from a title's page"
   clock data
   tap "list-m3"
   clock data
-  expect text "watched" == "Mark watched"
+  expect tree has "watched-off"
   tap "watched"
   clock data
-  expect text "watched" == "Watched"
-  expect text "list" == "In My list"
+  expect tree has "watched-on"
+  expect tree missing "watched-off"
   expect tree has "list-on"
   tap "list"
   clock data
-  expect text "list" == "My list"
   expect tree has "list-off"
   expect tree missing "list-on"
   expect tree has "google"
