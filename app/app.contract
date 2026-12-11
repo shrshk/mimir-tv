@@ -850,6 +850,8 @@ component App
     nav = push(nav, path("friends"))
   action openAdmin
     openURL(`${base}/settings`)
+  action openGuide
+    openURL(`${base}/guide`)
   action openFriend(id: string)
     removing = ""
     shownPassword = ""
@@ -1188,8 +1190,12 @@ component App
                           button press=openAdmin testId="open-admin" flex=1
                             text "Admin settings" flex=1
                             image "symbol:forward-chevron" color="-exact-tertiary-label"
+                        row
+                          button press=openGuide testId="open-guide" flex=1
+                            text "Guide" flex=1
+                            image "symbol:forward-chevron" color="-exact-tertiary-label"
                         footer
-                          text "Languages, what goes into Jellyfin, streaming apps, subtitles, providers, backups and jobs. Changes save from the Mac or a device on your tailnet."
+                          text "Languages, what goes into Jellyfin, streaming apps, subtitles, providers, backups and jobs. Changes save from the Mac or a device on your tailnet. The guide says how everything works and what to do when something doesn't."
                     if friend
                       section
                         header

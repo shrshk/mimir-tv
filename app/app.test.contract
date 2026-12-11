@@ -700,11 +700,12 @@ test "at home, Settings picks another profile, asks a password only when it has 
   expect state me.role == "owner"
   expect tree has "profile-on-u1"
 
-test "the owner's settings open the admin page; a friend's don't offer it"
+test "the owner's settings open the admin page and the guide; a friend's don't offer them"
   clock data
   tap "settings"
   clock settle
   expect tree has "open-admin"
+  expect tree has "open-guide"
   tap "cancel"
   clock settle
   tap "settings"
@@ -719,6 +720,7 @@ test "the owner's settings open the admin page; a friend's don't offer it"
   tap "settings"
   clock settle
   expect tree missing "open-admin"
+  expect tree missing "open-guide"
 
 test "on a TV, settings don't offer the admin page (made for a pointer)"
   prefer platform tvos
