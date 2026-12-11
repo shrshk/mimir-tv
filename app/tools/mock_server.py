@@ -65,6 +65,9 @@ def browse(n: str) -> dict | None:
                 "items": [src_video(f"Episode {k}", f"S0{s}E0{k}") for k in (1, 2)]}  # fmt: skip
     if path == "tracy":  # a show from the source that is in Jellyfin too (its show is m7 there)
         return {"title": "Dick Tracy", "trail": ["Dick Tracy"], "jf_id": "m7", "items": [src_video("Chapter 1", "S01E01")]}
+    if path == "film/general":  # a film as the source files it: a folder of one video, which Jellyfin has (m3)
+        return {"title": "The General (1926)", "trail": ["The General (1926)"], "jf_id": "",
+                "items": [src_video("The General (1926)", "", "m3")]}  # fmt: skip
     if path == "films":
         return {"title": "Silent films", "trail": ["Silent films"], "jf_id": "", "items": [src_video(t, y) for t, y in SRC_FILMS]}
     return None
@@ -464,6 +467,8 @@ class Handler(BaseHTTPRequestHandler):
         if p == f"/api/p/{SRC}/search":
             low = (q.get("q") or "").lower()
             hits = [src_video(t, y) for t, y in SRC_FILMS if low and low in t.lower()]
+            if low and low in "the general (1926)":
+                hits.append(src_folder("The General (1926)", "film/general"))
             return self.json([{"section": "Films", "items": hits}] if hits else [])
         if p == "/api/recs":
             return self.json({"category": "worth_the_hype", "label": "Worth the hype on your apps",

@@ -374,6 +374,25 @@ test "while the stream sources still search, search says so, then shows their ro
   expect tree missing "sources-searching"
   expect tree has "found-Metropolis"
 
+test "a source's film found by search opens its title page, with all its buttons, not a folder of one video"
+  tap "tab-search"
+  clock settle
+  tap "search"
+  clock settle
+  type "search" "general"
+  clock data
+  tap "found-The General (1926)"
+  clock data
+  clock +1
+  clock data
+  expect text "facts" == "1926 · 78 min · ★ 7.5"
+  expect tree has "play"
+  expect tree has "google"
+  expect tree has "list"
+  back
+  clock settle
+  expect tree has "found-The General (1926)"
+
 test "a source's page that is still loading shows it loads, not the page opened before"
   clock data
   tap "src-Flash Gordon"

@@ -924,6 +924,14 @@ component App
   action signInTv
     if tvCode.trim().length == 6 and not pending(tvSigned)
       send tvSigned = signInTv(base, tvCode.trim())
+  // A source files a film as a folder of one video. When Jellyfin has that video, its title page (Play, My list,
+  // CC, the TV, Google, the cast) takes the folder's place, so Back goes to where the film was found.
+  derive filmId = (top(nav).name == "folder" and folder.node == top(nav).params.node and not folder.episodic
+    and folder.items.length == 1 ? folder.items.map(c => c.kind == "video" ? c.jf_id : "").join("") : "")
+  task filmFolder when filmId != "" key=filmId
+    after(1, openFilm)
+  action openFilm
+    nav = push(back(nav), titleHref(nav.tab, filmId))
   // The TV starts dark, as TV apps are; Settings › Appearance can change it after.
   task tvDark when tv and theme == "system"
     after(1, darkTv)
@@ -1878,8 +1886,9 @@ component App
                   else if e.name == "folder"
                     if failed(folder)
                       EmptyState(symbol="symbol:alert", title="Can't Open", message="The stream source didn't answer.")
-                    else if folder.node != e.params.node
+                    else if folder.node != e.params.node or filmId != ""
                       // A resource keeps its last value while the next loads: the folder opened before, until then.
+                      // A film's folder of one video Jellyfin has: its title page is on the way (filmFolder).
                       column flex=1 align-items="center" justify-content="center" testId="folder-loading"
                         progress aria-label="Loading"
                     else
