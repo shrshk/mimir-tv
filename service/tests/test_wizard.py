@@ -47,7 +47,7 @@ class FakeJellyfin:
         return httpx.Response(404)
 
 
-def setup(tmp_path):
+def setup(tmp_path, chip: bool = True):
     jf, restarts = FakeJellyfin(), []
     vault = Vault(tmp_path / "m.db", lambda: b"k" * 32)  # a fixed key for the test (the Keychain's on the Mac)
     app = FastAPI()
@@ -58,6 +58,7 @@ def setup(tmp_path):
             vault,
             httpx.MockTransport(jf),
             restart=lambda: restarts.append(1),
+            chip_encodes=lambda: chip,
         )
     )
     return TestClient(app, client=("127.0.0.1", 5000)), jf, vault, restarts  # the page opened on the Mac itself
@@ -73,13 +74,16 @@ def test_a_new_mac_goes_through_every_step_and_the_wizard_locks_at_finish(tmp_pa
     config = tmp_path / "config"
     assert set(states(c).values()) == {"todo"} and c.get("/api/setup").json()["locked"] is False
 
-    # Jellyfin: its own first run makes this the admin; the key is kept owner-only; hardware decoding on.
+    # Jellyfin: its own first run makes this the admin; the key is kept owner-only; the Mac's video chip on.
     step = {"url": "http://jf:8096/", "name": "admin", "password": "pw-secret"}
     assert c.post("/api/setup/jellyfin", json=step).status_code == 200
     key_file = config / "jellyfin-api-key"
     assert key_file.read_text().strip() == KEY and key_file.stat().st_mode & 0o777 == 0o600
-    assert jf.encoding["HardwareAccelerationType"] == "videotoolbox" and restarts == [1]
-    assert states(c)["jellyfin"] == "done"
+    assert jf.encoding["HardwareAccelerationType"] == "videotoolbox" and jf.encoding["EnableHardwareEncoding"] is True
+    assert restarts == [1] and states(c)["jellyfin"] == "done"
+    assert states(c)["video"] == "todo"  # the choice is still offered, with the chip picked
+    assert c.get("/api/setup").json()["defaults"]["video_chip"] is True
+    assert c.post("/api/setup/video", json={"chip": True}).status_code == 200 and states(c)["video"] == "done"
 
     # Media is done only once a library exists.
     assert c.post("/api/setup/media").status_code == 409
@@ -356,3 +360,26 @@ def test_more_settings_change_only_what_applies_at_once_and_only_within_reason(t
                 {"streaming_free_and_ads": "no"}, {"house_tailscale_logins": "a@example.org"}]:  # fmt: skip
         assert c.put("/api/settings/more", json=bad).status_code == 422, bad
     assert settings.load(config)["invite_days"] == 3  # nothing refused was kept
+
+
+def test_the_video_step_picks_the_macs_chip_only_when_it_passes_a_test_and_the_processor_is_always_there(tmp_path):
+    # The iPhone's picture is made again (jf_routes.play_source): the chip does it without heating the Mac; a Mac
+    # whose chip fails a short test encode gets the processor, which takes any request.
+    c, jf, _, _ = setup(tmp_path, chip=False)
+    assert (
+        c.post("/api/setup/jellyfin", json={"url": "http://jf:8096", "name": "a", "password": "p"}).status_code == 200
+    )
+    assert jf.encoding["HardwareAccelerationType"] == "videotoolbox" and jf.encoding["EnableHardwareEncoding"] is False
+    assert c.get("/api/setup").json()["defaults"]["video_chip"] is False
+    refused = c.post("/api/setup/video", json={"chip": True})
+    assert refused.status_code == 409 and "processor" in refused.json()["detail"]
+    assert jf.encoding["EnableHardwareEncoding"] is False and states(c)["video"] == "todo"
+    assert c.post("/api/setup/video", json={"chip": False}).status_code == 200 and states(c)["video"] == "done"
+
+    (tmp_path / "chip").mkdir()
+    c, jf, _, _ = setup(tmp_path / "chip")
+    assert (
+        c.post("/api/setup/jellyfin", json={"url": "http://jf:8096", "name": "a", "password": "p"}).status_code == 200
+    )
+    assert c.post("/api/setup/video", json={"chip": False}).status_code == 200  # the owner's choice stands
+    assert jf.encoding["EnableHardwareEncoding"] is False and jf.encoding["HardwareAccelerationType"] == "videotoolbox"

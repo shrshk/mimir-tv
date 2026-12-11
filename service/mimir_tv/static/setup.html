@@ -90,6 +90,11 @@ const FORMS = {
     <label>Jellyfin address<input type="url" name="url" value="${esc(d.jellyfin_url)}"></label>
     <label>Admin user name<input type="text" name="name" autocomplete="username"></label>
     <label>Admin password<input type="password" name="password" autocomplete="current-password"></label>`,
+  video: d => `<p class="mute">Optional. The iPhone's picture is made again on this Mac for each play, so its
+    timeline stays right. ${d.video_chip ? "This Mac's video chip passed a test: it does this without heating the Mac."
+    : "This Mac's video chip failed a test, so its processor does it (warmer, and any Mac can)."}</p>
+    <label class="row"><input type="radio" name="chip" value="1" ${d.video_chip ? "checked" : "disabled"}> The Mac's video chip${d.video_chip ? " (recommended)" : ""}</label>
+    <label class="row"><input type="radio" name="chip" value="" ${d.video_chip ? "" : "checked"}> The Mac's processor</label>`,
   media: () => `<p class="mute">Pick the folders for Movies, Shows and Home videos on the Library page; each becomes a
     library. This step is done once one exists.</p><div class="row"><a class="btn" href="./#library">Open Library</a></div>`,
   streaming: d => `<p class="mute">Optional. Search then says which of your apps has a title. Free TMDB account:
@@ -162,6 +167,7 @@ async function wload() {
       const body = Object.fromEntries(new FormData(f));
       if (step === "phones") { body.direct = !!body.direct; body.tailnet = !!body.tailnet; }
       if (step === "backup") body.offsite = !!body.offsite;
+      if (step === "video") body.chip = !!body.chip;
       post(`api/setup/${step}`, step === "media" ? null : body);
     };
     f.querySelector("[data-skip]")?.addEventListener("click", () => post(`api/setup/${step}/skip`));

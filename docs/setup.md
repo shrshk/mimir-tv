@@ -65,6 +65,7 @@ One step at a time. Only Jellyfin is required; skip any other step and do it lat
 | Step | What to enter |
 |---|---|
 | **Jellyfin** | A user name and password. On a new Jellyfin this user becomes its admin; mimir-tv makes its own API key from it and does not keep the password. |
+| **Video for phones** | Keep what is picked. The iPhone's picture is made again on the Mac for each play, so its timeline stays right. The Mac's video chip is picked when it passes a short test (cool and fast); otherwise its processor (warmer). |
 | **Your media** | Your own videos: pick folders for Movies, Shows and Home videos on the Library page. **Streams only: skip.** |
 | **Your streaming apps** | Optional. A TMDB token (themoviedb.org → Settings → API → *API Read Access Token*, the long one), your apps (`netflix, prime, peacock` …) and country. |
 | **Your languages** | The languages the house watches, in order (`Telugu, Hindi, English`). They decide what a provider and On my apps put in Jellyfin, and Wholphin's rows. |

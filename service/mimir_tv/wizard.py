@@ -13,6 +13,7 @@ phones (providers are added on the Settings page: providers.py). Both pages save
   which the Library needs at once, and at Finish; Settings says a restart is needed and has a button for it.
 """
 
+import functools
 import os
 import shutil
 import socket
@@ -39,7 +40,7 @@ from mimir_tv.catalog import Catalogs
 from mimir_tv.hls import from_tailnet
 from mimir_tv.jellyfin import Jellyfin, JellyfinError
 from mimir_tv.prereqs import from_this_mac
-from mimir_tv.setup import SignInRefused, jellyfin_first_run, jellyfin_key, save_secret
+from mimir_tv.setup import CLIENT, SignInRefused, chip_encodes, encoding, jellyfin_first_run, jellyfin_key, save_secret
 from mimir_tv.streaming import APPS, pick
 from mimir_tv.tv import Tv, TvError
 from mimir_tv.vault import Vault
@@ -53,6 +54,8 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS setup_steps (
 
 STEPS = [
     {"key": "jellyfin", "name": "Jellyfin", "optional": False},
+    # Added later too. Skipped, the Jellyfin step's pick stands: the chip when it passes a test.
+    {"key": "video", "name": "Video for phones", "optional": True, "later": True},
     {"key": "media", "name": "Your media", "optional": True},
     {"key": "streaming", "name": "Your streaming apps", "optional": True},
     # Added after the first Macs were set up: it never reopens a Mac whose other steps are all there.
@@ -72,6 +75,10 @@ class OffsiteKey(BaseModel):
 
 class Offsite(BaseModel):
     on: bool
+
+
+class VideoStep(BaseModel):
+    chip: bool  # the Mac's video chip makes the iPhone's picture again; else its processor
 
 
 class LanguagesStep(BaseModel):
@@ -183,13 +190,16 @@ def router(
     restart: Callable[[], None] = restart_soon,
     catalogs: Catalogs | None = None,
     languages_changed: Callable[[], list[str]] | None = None,
+    chip_encodes: Callable[[], bool] = chip_encodes,
 ) -> APIRouter:
-    """languages_changed(): starts the jobs that read the house's languages again (jobs.LanguageReruns.start)."""
+    """languages_changed(): starts the jobs that read the house's languages again (jobs.LanguageReruns.start).
+    chip_encodes(): whether the Mac's video chip passes a test encode (setup.chip_encodes), asked once."""
     api = APIRouter()
     change = APIRouter(dependencies=[Depends(allowed)])
     progress = Progress(db)
     pairing: dict[str, dict] = {}  # TV address -> {"running", "ok", "detail"}
     pending = {"restart": False}  # Settings saved something mimir-tv reads only when it starts
+    chip = functools.cache(chip_encodes)
 
     def jellyfin() -> Jellyfin | None:
         cfg = settings.load(config)
@@ -227,6 +237,7 @@ def router(
             or f"http://{lan_address() or socket.gethostname().removesuffix('.local') + '.local'}:{cfg['resolver_port']}",
             "backup_dir": cfg["backup_dir"],
             "languages": ", ".join(cfg["library_languages"]),
+            "video_chip": chip(),
             "offered_languages": catalogs.followed_names("library_languages") if catalogs else [],
             "offsite": offsite_status(cfg),
             "tailnet": tailnet_status(cfg),
@@ -267,7 +278,7 @@ def router(
         try:
             if not info.get("StartupWizardCompleted"):
                 jellyfin_first_run(url, body.name, body.password, transport)
-            key = jellyfin_key(url, body.name, body.password, transport)
+            key = jellyfin_key(url, body.name, body.password, transport, chip=chip())
         except SignInRefused as e:
             raise HTTPException(401, str(e)) from e
         except httpx.HTTPError as e:
@@ -366,6 +377,25 @@ def router(
         progress.mark("jellyfin", "done")
         restart()
         return {"restarting": True}
+
+    @change.post("/api/setup/video")
+    def video_step(body: VideoStep):
+        """How Jellyfin makes the iPhone's picture again: the Mac's video chip or its processor."""
+        open_only()
+        if body.chip and not chip():
+            raise HTTPException(409, "This Mac's video chip failed a test; use the processor")
+        key = config / "jellyfin-api-key"
+        if not key.exists():
+            raise HTTPException(409, "Set up Jellyfin first")
+        headers = {"Authorization": f'{CLIENT}, Token="{key.read_text().strip()}"'}
+        url = settings.load(config)["jellyfin_url"]
+        try:
+            with httpx.Client(base_url=url, timeout=30, headers=headers, transport=transport) as c:
+                encoding(c, body.chip)
+        except httpx.HTTPError as e:
+            raise HTTPException(502, "Jellyfin did not take the change") from e
+        progress.mark("video", "done")
+        return {}
 
     @change.post("/api/setup/media")
     def media_step():
