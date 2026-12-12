@@ -13,7 +13,8 @@ list them, so friends get 404. Turning a friend off or removing them ends their 
 once.
 
 Invites: the owner sends one message (the app's share sheet) with the Tailscale invite, the app's install link and a
-one-time join link (mimirtv://join?server=…&code=…). The code is random, kept hashed, works once and ends after 7 days
+one-time join link, twice: mimirtv://join?server=…&code=… for the app, and the same at the friends' address
+(https://tv.home.<domain>:8920/join?…) for the web app Caddy serves there, in any browser. The code is random, kept hashed, works once and ends after 7 days
 or when a new one is made. POST /api/join at the friend door takes it: a fresh random password goes on the account
 (nobody ever sees it) and the friend's phone gets a session. A friend's TV signs in with a code typed on that phone
 (tvlink.py).
@@ -152,9 +153,10 @@ INVITE_TEXT = """Hi {name}! Here's how to watch with mimir tv.
 
 1. Install Tailscale on your phone and accept this invite: {tailscale}
 2. Install mimir tv: {app}
-3. Turn Tailscale on, then open this link on your phone (or open mimir tv, tap "Join with an invite" and paste
-this whole message):
-{join}
+   No app, or not on an iPhone? Use mimir tv in your browser instead.
+3. Turn Tailscale on, then open one of these links:
+   In the mimir tv app (or tap "Join with an invite" there and paste this whole message): {join}
+   In a browser (phone, tablet or computer): {web}
 
 The link works once and ends in {days} days. To sign in your TV's Jellyfin app, choose Quick Connect there and type
 its code in mimir tv (Settings > Sign in a TV)."""
@@ -342,15 +344,18 @@ def router(
         for o in old:
             if tailscale:
                 tailscale.revoke(o)
-        join = f"mimirtv://join?server={quote(address(), safe='')}&code={code}"
+        server = quote(address(), safe="")
+        join = f"mimirtv://join?server={server}&code={code}"
+        web = f"{address()}/join?server={server}&code={code}"  # the web app Caddy serves at the friends' address
         text = INVITE_TEXT.format(
             name=u["Name"],
             tailscale=made[1] if made else "I'll send it separately.",
             app=app_link() or "I'll send it separately.",
             join=join,
+            web=web,
             days=invites.days(),
         )
-        return {"text": text, "link": join, "tailscale": made[1] if made else ""}
+        return {"text": text, "link": join, "web": web, "tailscale": made[1] if made else ""}
 
     # The friend door's own: an invite becomes a session.
 

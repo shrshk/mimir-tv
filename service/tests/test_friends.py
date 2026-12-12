@@ -213,6 +213,11 @@ def test_an_invite_signs_the_friend_in_once_with_no_password_anyone_sees(setup):
     assert r["link"].startswith("mimirtv://join?server=https%3A%2F%2Ftv.home.example.com%3A8920&code=")
     assert c.get("/api/friends").json()["friends"][0]["invited"] is True
     code = parse_qs(urlsplit(r["link"]).query)["code"][0]
+    # The same invite opens in any browser: the web app at the friends' address, on its join page.
+    assert (
+        r["web"] == f"https://tv.home.example.com:8920/join?server=https%3A%2F%2Ftv.home.example.com%3A8920&code={code}"
+    )
+    assert r["web"] in r["text"]
     assert c.post("/api/join", json={"code": code}).status_code == 404  # only at the friend door
     j = c.post("/api/join", json={"code": code}, headers=FRIEND_DOOR)
     assert j.status_code == 200 and "password" not in j.text
