@@ -964,6 +964,19 @@ test "on a TV, the player has the whole screen"
   expect state stream.url == "http://127.0.0.1:8790/api/jf/play/m5"
   expect tree missing "tabs"
 
+test "on a TV, the title page's CC is a button that turns subtitles on for the player"
+  prefer platform tvos
+  clock data
+  tap "tv-resume-m5"
+  clock data
+  expect tree has "cc-off"
+  tap "title-cc"
+  clock data
+  expect tree has "cc-on"
+  tap "play"
+  clock data
+  expect text "cc-line" == "Hello there"
+
 test "on a TV, an episode in Continue watching opens its show"
   prefer platform tvos
   clock data

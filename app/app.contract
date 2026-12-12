@@ -500,8 +500,11 @@ component App
   state ccReload = 0
   state reloadAt = 0
   derive videoUrl = nativeCc and isJfPlayer(top(nav).name) ? `${playing.url}${playing.url.includes("?") ? "&" : "?"}subs=1${ccReload > 0 ? `&r=${ccReload}` : ""}` : playing.url
-  derive ccOn = not nativeCc and ccTracks.filter(k => k.label == ccLabel).length > 0
-  resource cues = loadCues(base, playing.id, ccTracks.filter(k => k.label == ccLabel).map(k => k.index).join("")) when ccOn as shape Cue[] else empty()
+  // The track CC shows: the one named ccLabel, else (CC on, from a title page) the title's first, English first.
+  derive ccPick = (ccTracks.filter(k => k.label == ccLabel).length > 0 ? ccLabel
+    : ccLabel != "" ? ccTracks.map(k => k.label).slice(0, 1).join("") : "")
+  derive ccOn = not nativeCc and ccPick != ""
+  resource cues = loadCues(base, playing.id, ccTracks.filter(k => k.label == ccPick).map(k => k.index).join("")) when ccOn as shape Cue[] else empty()
   derive cueText = ccOn ? cues.filter(q => position >= q.start and position < q.end).map(q => q.text).join("\n") : ""
   // No subtitles: the owner can have mimir-tv find them (it takes minutes); CC turns them on once they are there.
   mutation subFind as shape SubFind refreshes ccTracks then afterFind
@@ -703,7 +706,10 @@ component App
   task ccFindPoll when finding and isPlayer(top(nav).name)
     every(3000, pollFind)
   action nextCc
-    ccLabel = ccTracks.map(k => k.label).concat([""]).slice(ccTracks.map(k => k.label).indexOf(ccLabel) + 1, ccTracks.map(k => k.label).indexOf(ccLabel) + 2).join("")
+    ccLabel = ccTracks.map(k => k.label).concat([""]).slice(ccTracks.map(k => k.label).indexOf(ccPick) + 1, ccTracks.map(k => k.label).indexOf(ccPick) + 2).join("")
+  // A TV title page's CC: on (English, or the title's first) or off, for the player.
+  action toggleCc
+    ccLabel = ccLabel != "" ? "" : "English"
   // The lock screen's and Control Center's controls (and AirPods', CarPlay's): skip back 15 s, forward 30 s, next episode.
   action skipBy(sign: number, d: MediaSessionActionDetails)
     fastSeek("player-video", max(0, position + sign * d.seekOffset))
@@ -1064,7 +1070,7 @@ component App
                       if findLine != ""
                         FindNote(line=findLine, limit=(findState == "limit"))
                       if ccTracks.length > 0
-                        CcButton(on=ccOn, label=ccLabel, press=nextCc)
+                        CcButton(on=ccOn, label=ccPick, press=nextCc)
                       else if canFind
                         FindCcButton(busy=finding, progress=findProgress, press=findCc)
                   if finished
@@ -1958,7 +1964,14 @@ component App
                               if page.progress > 0 and not page.played
                                 IconAction(icon="symbol:minus-circle", label="Remove from Continue watching",
                                   press=forget(page.id), testId="forget", iconId="forget-icon", tint="-exact-label", tv=true)
-                              if not friend and page.apps.length == 0 and page.id == e.params.id
+                              // A title with subtitles: CC is a button on the TV, the player's own setting (user,
+                              // 2026-12-11: a badge the remote can't reach read as no CC). Without: get them.
+                              if not friend and page.apps.length == 0 and page.id == e.params.id and (page.cc or finds.filter(x => x.id == page.id and x.state == "done").length > 0)
+                                IconToggle(icon="symbol:icon.cc", label=(ccLabel != "" ? "Subtitles on" : "Subtitles off"),
+                                  on=(ccLabel != ""), press=toggleCc, testId="title-cc",
+                                  iconId=(ccLabel != "" ? "cc-on" : "cc-off"),
+                                  tint=(ccLabel != "" ? "AccentColor" : "-exact-label"), tv=true)
+                              else if not friend and page.apps.length == 0 and page.id == e.params.id
                                 CcChip(cc=page.cc, state=finds.filter(x => x.id == page.id).map(x => x.state).join(""),
                                   progress=sum(finds.filter(x => x.id == page.id).map(x => x.progress)),
                                   press=findFor(page.id), testId="title-cc", size=64)
