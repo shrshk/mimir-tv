@@ -202,7 +202,9 @@ def create_app(
     def covering(lib: dict, path: Path) -> bool:
         return any(path == Path(p) or Path(p) in path.parents for p in lib["Locations"])
 
+    # /classic: the same page, for a house whose Caddy serves the app's web build at / (the Library is here).
     @app.get("/")
+    @app.get("/classic")
     def index():
         # Always checked again (a 304 when unchanged): the iPhone's Home Screen app otherwise keeps an old page.
         return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})

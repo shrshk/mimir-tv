@@ -62,7 +62,7 @@ const CARDS = [
     <label>Admin user name<input type="text" name="name" autocomplete="username"></label>
     <label>Admin password<input type="password" name="password" autocomplete="current-password"></label>`},
   {key: "media", title: "Your media", form: () => `
-    <p class="mute">Libraries and their folders are on the Library page.</p><div class="row"><a class="btn" href="./#library">Open Library</a></div>`, noSave: true},
+    <p class="mute">Libraries and their folders are on the Library page.</p><div class="row"><a class="btn" href="classic#library">Open Library</a></div>`, noSave: true},
   {key: "streaming", title: "Your streaming apps", form: c => `
     <p class="mute">Search says which of your apps has a title (TMDB). ${c.tmdb_token ? "A token is saved; leave it empty to keep it." : "Free account: themoviedb.org → Settings → API → API Read Access Token."}</p>
     <label>TMDB token<input type="password" name="token" autocomplete="off"></label>

@@ -268,6 +268,9 @@ def test_the_page_version_changes_with_the_page(tmp_path, monkeypatch):
     )
     first = c.get("/api/version").json()["page"]
     assert c.get("/").headers["cache-control"] == "no-cache"
+    # The same page at /classic, where it stays when Caddy serves the app's web build at / (its Library is there).
+    classic = c.get("/classic")
+    assert classic.text == "v1" and classic.headers["cache-control"] == "no-cache"
     (static / "index.html").write_text("v2")
     assert c.get("/api/version").json()["page"] != first
 

@@ -96,7 +96,7 @@ const FORMS = {
     <label class="row"><input type="radio" name="chip" value="1" ${d.video_chip ? "checked" : "disabled"}> The Mac's video chip${d.video_chip ? " (recommended)" : ""}</label>
     <label class="row"><input type="radio" name="chip" value="" ${d.video_chip ? "" : "checked"}> The Mac's processor</label>`,
   media: () => `<p class="mute">Pick the folders for Movies, Shows and Home videos on the Library page; each becomes a
-    library. This step is done once one exists.</p><div class="row"><a class="btn" href="./#library">Open Library</a></div>`,
+    library. This step is done once one exists.</p><div class="row"><a class="btn" href="classic#library">Open Library</a></div>`,
   streaming: d => `<p class="mute">Optional. Search then says which of your apps has a title. Free TMDB account:
     themoviedb.org → Settings → API → API Read Access Token (the long one).</p>
     <label>TMDB token (empty keeps the saved one)<input type="password" name="token" autocomplete="off"></label>
