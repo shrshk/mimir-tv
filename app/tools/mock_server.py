@@ -249,6 +249,12 @@ class Handler(BaseHTTPRequestHandler):
         self.no_overlay = self.path.startswith("/nooverlay/")  # the home door, with a TV that lacks the overlay app
         if self.no_overlay:
             self.path = self.path[len("/nooverlay"):]
+        if self.path.startswith("/wifi/"):  # the home door from a device on the Wi-Fi, not the tailnet (wizard.allowed)
+            self.path = self.path[len("/wifi"):]
+            if self.path.startswith("/api/friends"):
+                self.send(403, b'{"detail":"Change settings from this Mac or a device on your tailnet"}',
+                          "application/json")
+                return True
         linked = self.path.startswith(LINKED + "/")
         if linked:
             self.path = FRIEND + self.path[len(LINKED):]

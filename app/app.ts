@@ -225,8 +225,17 @@ const sources: Sources = {
   },
   // The owner's admin for friends (friends.py): their accounts, what each sees, invites.
   loadFriends: async ([base]) => {
-    const r = await get<{ libraries: string[]; friends: RawFriend[]; tailscale: boolean; app_link: string }>(base, '/api/friends');
+    // Refused (403): a device on the Wi-Fi, not the tailnet. The page says why instead of "didn't answer".
+    const res = await fetch(`${base}/api/friends`, signed());
+    if (res.status === 403) {
+      const why = ((await res.json().catch(() => ({}))) as { detail?: unknown }).detail;
+      const refused = typeof why === 'string' ? why : 'mimir-tv refused this device';
+      return { libraries: [], friends: [], tailscale: false, appLink: '', refused: /[.!?]$/.test(refused) ? refused : `${refused}.` };
+    }
+    if (!res.ok) throw new Error(`mimir-tv answered ${res.status}`);
+    const r = (await res.json()) as { libraries: string[]; friends: RawFriend[]; tailscale: boolean; app_link: string };
     return {
+      refused: '',
       libraries: r.libraries,
       friends: r.friends.map((f) => ({
         id: f.id, name: f.name, libraries: f.libraries, enabled: f.enabled, mbps: f.mbps,

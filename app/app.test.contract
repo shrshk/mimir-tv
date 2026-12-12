@@ -776,6 +776,21 @@ test "on a TV, settings don't offer the admin page (made for a pointer)"
   clock settle
   expect tree missing "open-admin"
 
+test "on the Wi-Fi, not the tailnet, Friends says mimir-tv refused this device, not that it didn't answer"
+  tap "settings"
+  clock settle
+  type "server" "http://127.0.0.1:8790/wifi"
+  tap "save"
+  clock data
+  tap "settings"
+  clock settle
+  clock data
+  tap "open-friends"
+  clock settle
+  clock data
+  expect text "friends-refused" == "Change settings from this Mac or a device on your tailnet."
+  expect tree missing "friends-failed"
+
 test "the owner adds a friend, picks their libraries, invites them, makes a password, and removes them"
   clock data
   tap "settings"

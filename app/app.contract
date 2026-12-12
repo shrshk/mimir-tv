@@ -269,6 +269,7 @@ shape FriendsPage
   friends: Friend[]
   tailscale: bool
   appLink: string
+  refused: string  // why mimir-tv refused this device (a device on the Wi-Fi, not the tailnet), or ""
 
 // "Play on TV" as it reaches the app on a TV (tvlink.py): seq is when it came, state "linked" or "ended".
 shape LibraryPage
@@ -1725,6 +1726,11 @@ component App
                         if failed(friendsPage)
                           row
                             text "mimir-tv didn't answer." testId="friends-failed"
+                        else if friendsPage.refused != ""
+                          row
+                            text friendsPage.refused testId="friends-refused"
+                          row
+                            text "On your home Wi-Fi, turn Tailscale on and Wi-Fi off, then try again." color="-exact-secondary-label"
                         else if friendsPage.friends.length == 0
                           row
                             text "No friends yet. Add one below." color="-exact-secondary-label" testId="no-friends"
