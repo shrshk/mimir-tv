@@ -393,7 +393,9 @@ def home_door(of_house: Callable[[str], bool]):
     this Mac are let in as before; the friend door has its own rules (door, below)."""
 
     async def middleware(request: Request, call_next):
-        if not friend_door(request):
+        # Caddy's Jellyfin check (forward_auth on the friends' port) carries the friend's address and answers
+        # everyone: it only says whether a request may reach an item (jellyfin_gate).
+        if not friend_door(request) and request.url.path != "/api/gate":
             peer = request.client.host if request.client else ""
             forwarded = request.headers.get("x-forwarded-for")
             if from_tailnet(peer, forwarded) and not await run_in_threadpool(of_house, caller_ip(peer, forwarded)):

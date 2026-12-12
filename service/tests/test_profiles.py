@@ -614,6 +614,14 @@ def test_over_tailscale_the_home_door_lets_in_only_the_houses_own_accounts(app):
     )  # not via Caddy
     friend = signed_in(c)  # the same person at their own door: its rules, not this gate
     assert caddy.get("/api/me", headers=friend | stranger).json()["role"] == "friend"
+    # Caddy's Jellyfin check on the friends' port arrives with the friend's tailnet address: it answers them too
+    # (it only says whether a request may reach an item), else a friend's Jellyfin app can't even find the server.
+    jellyfin = stranger | {"X-Forwarded-Uri": "/System/Info/Public", "X-Forwarded-Method": "GET"}
+    assert caddy.get("/api/gate", headers=jellyfin).status_code == 200
+    assert (
+        caddy.get("/api/gate", headers=jellyfin | {"X-Forwarded-Uri": f"/Items/{FAMILY}/Images/Primary"}).status_code
+        == 403
+    )
 
 
 def test_a_friend_signed_in_from_tailscale_is_theirs_only_from_that_account(app):
