@@ -12,7 +12,7 @@ Time: about an hour of your own, then a day or so while the jobs fill Jellyfin.
 |---|---|---|
 | The home Mac | Jellyfin, mimir-tv | The library, the jobs that fill it, the resolver that plays a provider's links |
 | Phones | mimir-tv (Home Screen app), Streamyfin | Find a title and add it to Jellyfin or My list; watch on the phone |
-| TVs | Wholphin | Watch: home rows by app and language, collections, Live TV, My list |
+| TVs | Wholphin | Watch: home rows by app and language, Live TV, My list |
 
 You choose what goes in. **Streams only** (no videos of your own) skips "Your media" and needs a provider; see
 [Streams only](#streams-only).

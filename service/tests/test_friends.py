@@ -21,7 +21,8 @@ from mimir_tv.wizard import allowed
 
 ADMIN_KEY = "secret-key"
 OWNER, KID = "0" * 32, "1" * 32
-FOLDERS = {"Movies": "m" * 32, "Stream": "s" * 32, "Family": "w" * 32}
+FOLDERS = {"Movies": "m" * 32, "Stream": "s" * 32, "Family": "w" * 32, "Collections": "x" * 32}
+KINDS = {"Collections": "boxsets"}  # the library Jellyfin adds once any collection exists; else "movies"
 SHOW, EP1, EP2, FILM = "a" * 32, "b" * 32, "c" * 32, "d" * 32
 ADDRESS = "https://tv.home.example.com:8920"
 FRIEND_DOOR = {"X-Mimir-Door": "friend"}
@@ -87,7 +88,8 @@ class FakeJellyfin:
             del self.users[p.split("/")[2]]
             return httpx.Response(204)
         if p == "/Library/VirtualFolders":
-            return httpx.Response(200, json=[{"Name": n, "ItemId": i} for n, i in FOLDERS.items()])
+            folders = [{"Name": n, "ItemId": i, "CollectionType": KINDS.get(n, "movies")} for n, i in FOLDERS.items()]
+            return httpx.Response(200, json=folders)
         if p == "/Items" and "ParentId" in q:
             kids = [i for i in self.items.values() if i.get("SeriesId") == q["ParentId"]]
             return httpx.Response(200, json={"Items": kids})
@@ -189,10 +191,11 @@ def test_the_owner_adds_a_friend_with_the_libraries_picked_and_never_a_private_o
     assert policy["AllowedTags"] == []  # whole libraries, never single titles
     assert not policy["EnableContentDownloading"] and policy["MaxActiveSessions"] == 2
     listing = c.get("/api/friends").json()
-    assert listing["libraries"] == ["Movies", "Stream"]  # Family is never offered
+    assert listing["libraries"] == ["Movies", "Stream"]  # Family is never offered, nor Jellyfin's Collections
     assert [f["name"] for f in listing["friends"]] == ["amy"]  # not the owner or a house profile
     assert c.post("/api/friends", json={"name": "bo", "libraries": ["Family"]}).status_code == 400
     assert c.post("/api/friends", json={"name": "bo", "libraries": ["Nope"]}).status_code == 400
+    assert c.post("/api/friends", json={"name": "bo", "libraries": ["Collections"]}).status_code == 400
     assert c.post("/api/friends", json={"name": "AMY", "libraries": []}).status_code == 409
     assert c.post("/api/friends", json={"name": "../x", "libraries": []}).status_code == 422
     r = c.patch(f"/api/friends/{amy['id']}", json={"libraries": ["Family"]})

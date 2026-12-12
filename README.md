@@ -4,7 +4,7 @@ A Jellyfin library explorer and catalogue maintainer. It keeps your Jellyfin cat
 missing from it. mimir-tv has two parts:
 
 - **On the Mac, it fills Jellyfin.** It adds a provider's whole catalogue and the popular titles on your streaming
-  apps, in your languages. It draws badges on posters and sets up Wholphin's home rows and collections. Every Jellyfin
+  apps, in your languages. It draws badges on posters and sets up Wholphin's home rows. Every Jellyfin
   app then shows all of it, and mimir-tv does not need to be open.
 - **On the phone, it finds and adds.** You search Jellyfin, your providers and your streaming apps together. Add a
   missing title to the library (＋ Jellyfin) or to your favourites (＋ My list), then play it on the phone or on the TV.
@@ -16,7 +16,7 @@ the phone. A streaming title opens in its own app.
 
 | Where | App | For |
 |---|---|---|
-| TV (Android TV, Fire TV) | [Wholphin](https://github.com/damontecres/Wholphin) | Watching: home rows by app and language, collections, Live TV, My list, Continue watching |
+| TV (Android TV, Fire TV) | [Wholphin](https://github.com/damontecres/Wholphin) | Watching: home rows by app and language, Live TV, My list, Continue watching |
 | Phone | mimir-tv (Home Screen app) | Finding a title anywhere and adding it to Jellyfin or My list; 📺 TV to start it on a TV; ✏️ TV to send a doodle or photo to the TV |
 | TV | mimir-tv TV app | Shows those doodles and photos over whatever is on screen |
 | Phone | Streamyfin or Swiftfin | Watching on the phone |
@@ -79,7 +79,7 @@ passwords.
 ### Another TV
 
 Most of what makes the TV work lives in Jellyfin on this Mac and follows the Jellyfin user to any TV: Wholphin's home
-rows, the catalogue's collections by language, the apps' "Popular on" playlists, titles, posters and badges. A new TV
+rows, the apps' "Popular on" playlists, titles, posters and badges. A new TV
 needs Wholphin and a sign-in:
 
 1. Pair the TV on the Settings page (TVs), once.
@@ -119,7 +119,7 @@ in Wholphin does not need it.
 | `providers` | (none) | Providers (IPTV, or a plugin's kind), added on the Settings page; their logins live in the vault, never here |
 | `backup_dir` | (off) | The folder for the nightly backup (3:30): mimir-tv's and Jellyfin's settings, lists and watch history |
 | `jellyfin_data` | `~/Library/Application Support/jellyfin` | Where this Mac's Jellyfin keeps its data (for the backup) |
-| `library_languages` | (all) | The house's languages, in order (e.g. `["Telugu", "Hindi", "English"]`), one list for everything: what goes into Jellyfin, a provider's catalogue (its languages follow this), On my apps, recommendations, Wholphin's rows and collections, Live TV's channel groups. Set in setup or Settings; a change runs the jobs that read it at once. Settings → **Into Jellyfin** sets this and the rest of this block, with a preview |
+| `library_languages` | (all) | The house's languages, in order (e.g. `["Telugu", "Hindi", "English"]`), one list for everything: what goes into Jellyfin, a provider's catalogue (its languages follow this), On my apps, recommendations, Wholphin's rows, Live TV's channel groups. Set in setup or Settings; a change runs the jobs that read it at once. Settings → **Into Jellyfin** sets this and the rest of this block, with a preview |
 | `mirror_per_category`, `mirror_movies_per_category`, `mirror_episodes` | `0` (all), as shows, `10` | The whole catalogue in Jellyfin (a provider's `"mirror": true`): the newest N shows per category, the newest N movies per category (movies are cheap: set 0 for all of them), each show's latest episodes; titles outside go to the Trash unless added by hand, watched or favourited |
 | `onapps`, `onapps_per_app` | on, `3000` | On my apps (your streaming apps' popular titles from TMDB) in Jellyfin: on or off, titles per app (only titles first made in your languages) |
 | `wholphin_rows`, `wholphin_channels` | on, (none) | Wholphin's home rows on the TV (when languages are set), and a row per TV channel named here |
@@ -174,7 +174,7 @@ are files readable by you only.
   on a streaming title steer recommendations (👎 leaves it out everywhere).
 - **Into Jellyfin** (Settings): one list of the house's languages, in order, drives what goes into Jellyfin. The
   whole catalogue of a provider (hourly, a batch of shows each run), On my apps (daily: the popular titles on your
-  streaming apps, each opening its app when played), Wholphin's home rows, one collection per language and kind, and
+  streaming apps, each opening its app when played), Wholphin's home rows, and
   Live TV's channel groups. Posters get badges (the language, the apps), so Wholphin shows what mimir-tv shows. A
   preview says what a change would add and send to the Trash before you save; watched, favourited and hand-added
   titles stay.

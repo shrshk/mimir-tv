@@ -7,7 +7,7 @@ MIMIR_TV_<NAME> in the environment overrides the file.
 
 | Setting | Default | Who | What it does |
 |---|---|---|---|
-| `library_languages` | `[]` | house | The house's languages as the catalogue names them, in order (e.g. Telugu, Hindi, English; empty: every language). One list for everything: it keeps a provider's catalogue and the whole catalogue in Jellyfin to them, keeps On my apps and recommendations to titles first made in them, orders Wholphin's home rows and the collections, and picks Live TV's channel groups. Set in setup or Settings; a change runs the jobs that read it at once. |
+| `library_languages` | `[]` | house | The house's languages as the catalogue names them, in order (e.g. Telugu, Hindi, English; empty: every language). One list for everything: it keeps a provider's catalogue and the whole catalogue in Jellyfin to them, keeps On my apps and recommendations to titles first made in them, orders Wholphin's home rows, and picks Live TV's channel groups. Set in setup or Settings; a change runs the jobs that read it at once. |
 | `live_groups` | `["Sports"]` | house | Live TV's channel groups beyond the languages (a provider's groups by genre, such as sports, name no language). |
 
 ## What's in Jellyfin

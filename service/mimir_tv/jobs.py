@@ -187,15 +187,12 @@ def whole_catalogue(
                 )
                 + (f", {waiting} shows waiting" if waiting else "")
             )
-            if langs:  # the house's languages: Wholphin's rows and the collections follow them
+            if langs:  # the house's languages: Wholphin's rows follow them; the old language collections go
                 try:
                     if cfg["wholphin_rows"]:
                         notes.append("Wholphin home: " + wholphin.home(jf, names["shows"], names["movies"], cfg))
-                    have = {x["Name"]: x.get("ItemId") for x in jf.libraries()}
-                    if have.get(names["shows"]) and have.get(names["movies"]):
-                        notes.append(
-                            "Collections: " + grouping.group(jf, have[names["shows"]], have[names["movies"]], langs)
-                        )
+                    if removed_groups := grouping.ungroup(jf, langs):
+                        notes.append(f"{removed_groups} language collections removed")
                 except JellyfinError as e:  # the titles are in; the layout is tried again next run
                     notes.append(f"Wholphin home and collections not updated: {e}")
         if notes:  # every run: also catches what an earlier scan was still reading

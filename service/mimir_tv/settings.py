@@ -183,7 +183,7 @@ SETTINGS = [
         [],
         LANGUAGES,
         "house",
-        "The house's languages as the catalogue names them, in order (e.g. Telugu, Hindi, English; empty: every language). One list for everything: it keeps a provider's catalogue and the whole catalogue in Jellyfin to them, keeps On my apps and recommendations to titles first made in them, orders Wholphin's home rows and the collections, and picks Live TV's channel groups. Set in setup or Settings; a change runs the jobs that read it at once.",
+        "The house's languages as the catalogue names them, in order (e.g. Telugu, Hindi, English; empty: every language). One list for everything: it keeps a provider's catalogue and the whole catalogue in Jellyfin to them, keeps On my apps and recommendations to titles first made in them, orders Wholphin's home rows, and picks Live TV's channel groups. Set in setup or Settings; a change runs the jobs that read it at once.",
     ),
     # What's in Jellyfin
     Setting(

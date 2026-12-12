@@ -1,7 +1,7 @@
 """Another TV, set up like the first: the app it needs, and Wholphin signed in.
 
 Everything else follows the Jellyfin user, so it comes along by itself: Wholphin's home rows (wholphin.py), the
-catalogue's collections (grouping.py), the apps' playlists (onapps.py), titles, posters and badges.
+apps' playlists (onapps.py), titles, posters and badges.
 
     mimir-tv-setup <tv>                  checks the TV and does what it can over ADB
     mimir-tv-setup <tv> --approve CODE   signs Wholphin in: the Quick Connect code it shows

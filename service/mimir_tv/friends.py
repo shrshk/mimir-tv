@@ -270,12 +270,13 @@ def router(
             profiles.current.reset(t)
 
     def folders() -> dict[str, str]:
-        """The libraries a friend may get, by name → id (never a private one)."""
+        """The libraries a friend may get, by name → id: never a private one, nor Jellyfin's Collections (boxsets:
+        the same titles again, grouped)."""
         shut = {n.lower() for n in private()}
         return {
             f["Name"]: f["ItemId"]
             for f in admin("GET", "/Library/VirtualFolders") or []
-            if f["Name"].lower() not in shut
+            if f["Name"].lower() not in shut and f.get("CollectionType") != "boxsets"
         }
 
     def friends() -> list[dict]:

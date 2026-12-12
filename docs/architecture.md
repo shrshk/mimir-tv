@@ -1,7 +1,7 @@
 # mimir-tv architecture
 
 mimir-tv fills Jellyfin and finds what is missing from it. On the Mac, its jobs write a provider's catalogue and
-the streaming apps' popular titles into Jellyfin, and lay out Wholphin's home rows and collections, so any Jellyfin
+the streaming apps' popular titles into Jellyfin, and lay out Wholphin's home rows, so any Jellyfin
 app shows them. On the phone, its page searches every source and adds a missing title. It plays nothing itself:
 Jellyfin plays your videos and anything added from a provider (Wholphin on the TV, Streamyfin or Swiftfin on the
 phone), and a streaming title opens in its app.
@@ -56,7 +56,7 @@ flowchart LR
 - The phone reaches the Mac over Tailscale; the TV has no Tailscale, so `lan.home` resolves to the Mac's LAN address
   and serves the resolver (and the optional TV app's page).
 - Wholphin and the phone's Jellyfin apps talk to Jellyfin only. What mimir-tv adds reaches them as Jellyfin items,
-  tags, collections, posters and display preferences, so they need nothing from mimir-tv at play time except the
+  tags, posters and display preferences, so they need nothing from mimir-tv at play time except the
   resolver for a provider's links.
 - Providers are optional. A plugin provider (catalog.py) is in Settings' `providers` with a kind an installed plugin
   registers; without the plugin it is left out (`GET /api/connectors` lists the ones the page shows). Without a TMDB
@@ -123,7 +123,7 @@ flowchart LR
   mirror -- ".strm + .nfo tags" --> jf["Jellyfin libraries"]
   onapps -- ".strm to /api/streaming/launch" --> jf
   badges["badges.py"] -- "poster.jpg" --> jf
-  grouping["grouping.py"] -- "collections per language and kind" --> jf
+  grouping["grouping.py"] -- "removes the old language collections" --> jf
   wholphin["wholphin.py"] -- "home rows (display preferences)" --> jf
   jf --> w["Wholphin on each TV"]
 ```
@@ -181,7 +181,7 @@ pushes the title to the OpenClaw iPhone app; any other URL gets an ntfy-style PO
 | [mirror.py](../service/mimir_tv/mirror.py) | The whole catalogue in Jellyfin: movies and shows as `.strm` with `.nfo` tags; dubs as their own titles; the Trash for titles that left |
 | [onapps.py](../service/mimir_tv/onapps.py) | On my apps: the streaming apps' popular titles as Jellyfin items that open the app |
 | [badges.py](../service/mimir_tv/badges.py) | Language and app badges drawn on posters, so every Jellyfin app shows them |
-| [grouping.py](../service/mimir_tv/grouping.py) | One Jellyfin collection per language, holding one per kind |
+| [grouping.py](../service/mimir_tv/grouping.py) | Removes the language collections it once made (Jellyfin listed them as a library of the same titles again) |
 | [wholphin.py](../service/mimir_tv/wholphin.py) | Wholphin's home rows, written to the user's Jellyfin display preferences |
 | [tvsetup.py](../service/mimir_tv/tvsetup.py) | `mimir-tv-setup <tv>`: another TV's apps, screensaver and Wholphin sign-in |
 | [tvmessage.py](../service/mimir_tv/tvmessage.py) | A doodle or photo from the phone shown over the TV for a few seconds (the TV app's overlay) |

@@ -2,7 +2,7 @@
 
 One ordered list of the house's languages (library_languages) drives it all: the whole catalogue keeps titles in
 them (mirror.py), On my apps keeps titles first made in them (onapps.py), Wholphin's home rows
-and the collections follow their order (wholphin.py, grouping.py), and Live TV's tuner asks only for their channel
+follow their order (wholphin.py), and Live TV's tuner asks only for their channel
 groups. Each source also has its own numbers: titles per category and episodes per show, titles per app.
 
 The preview says what a choice would hold, and how many titles already in Jellyfin would go to the Trash, before
