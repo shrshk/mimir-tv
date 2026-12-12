@@ -1730,7 +1730,7 @@ component App
                           row
                             text friendsPage.refused testId="friends-refused"
                           row
-                            text "On your home Wi-Fi, turn Tailscale on and Wi-Fi off, then try again." color="-exact-secondary-label"
+                            text "At home the Wi-Fi address hides who you are, even with Tailscale on. Open mimir tv at its Tailscale address, then try again." color="-exact-secondary-label"
                         else if friendsPage.friends.length == 0
                           row
                             text "No friends yet. Add one below." color="-exact-secondary-label" testId="no-friends"
