@@ -3,6 +3,9 @@
 import type { Answer, Draw, Result, Sources } from './app.contract.d.ts';
 
 const API = import.meta.env.MIMIR_TV_URL ?? 'http://127.0.0.1:8790';
+// Where the owner manages friends when this build's address can't (a Wi-Fi address mimir-tv refuses changes from):
+// the same app at the Tailscale name. "": here.
+const ADMIN = import.meta.env.MIMIR_TV_ADMIN_URL ?? '';
 
 // mimir-tv over https (its own name, as Caddy serves it over Tailscale; Settings may name another), the Mac on the
 // home network (plain http, which iOS allows there only), and a mock on this machine for tests.
@@ -185,7 +188,7 @@ const tidy = (s: string) =>
     SHORT.has(w.toUpperCase()) ? w.toUpperCase() : NAMES[w] ?? (/^[A-Z&]{2,}$/.test(w) ? w[0] + w.slice(1).toLowerCase() : w)).join(' ');
 
 const sources: Sources = {
-  loadConfig: () => ({ base: API }),
+  loadConfig: () => ({ base: API, admin: ADMIN }),
   // Who this device is to mimir-tv: the owner (home door), a friend (signed in), or "signin" (the friends' door with
   // no session, or one that ended).
   loadMe: async ([base]) => {

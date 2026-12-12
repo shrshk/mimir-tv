@@ -311,6 +311,7 @@ shape Host
 
 shape Config
   base: string
+  admin: string  // the address friends are managed at when this one can't (MIMIR_TV_ADMIN_URL), or ""
 
 // The TV (Android TV: no pointer at all; the TV's web shell, tvShell; tvOS for tests): a short Home for the remote.
 shape Viewport
@@ -421,6 +422,8 @@ component App
   state now = 0
   resource config = loadConfig() as shape Config else empty()
   derive base = server.trim() != "" ? server.trim() : config.base
+  // This build's address can't manage friends (mimir-tv refuses changes from the Wi-Fi): Friends opens the Tailscale one.
+  derive friendsElsewhere = config.admin != "" and server.trim() == ""
   resource me = loadMe(base) when base != "" as shape Me else empty()
   derive signingIn = me.role == "signin"
   // A friend's profile: the owner's parts (Live TV, the TV doodle, Alerts) are hidden; the server refuses them. A
@@ -862,7 +865,10 @@ component App
     nav = back(nav)
   // Friends (the owner's, at home).
   action openFriends
-    nav = push(nav, path("friends"))
+    if friendsElsewhere
+      openURL(`${config.admin}/friends`)
+    if not friendsElsewhere
+      nav = push(nav, path("friends"))
   action openAdmin
     openURL(`${base}/settings`)
   action openGuide
@@ -1211,7 +1217,7 @@ component App
                             text "Friends" flex=1
                             image "symbol:forward-chevron" color="-exact-tertiary-label"
                         footer
-                          text "Add friends, choose what each one sees, and send them an invite."
+                          text (friendsElsewhere ? "Opens mimir tv at its Tailscale address: managing friends needs Tailscale on." : "Add friends, choose what each one sees, and send them an invite.")
                     // The admin page (mimir-tv's own /settings) in the browser: the owner's, not on the TV (made for a
                     // pointer, and a TV can't save there). It saves from this Mac or a device on the tailnet.
                     if owner and not tv

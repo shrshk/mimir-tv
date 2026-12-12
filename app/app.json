@@ -34,7 +34,8 @@
     "name": "mimir tv"
   },
   "env": [
-    "MIMIR_TV_URL"
+    "MIMIR_TV_URL",
+    "MIMIR_TV_ADMIN_URL"
   ],
   "commands": {
     "server": [
