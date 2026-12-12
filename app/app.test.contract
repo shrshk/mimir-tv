@@ -1053,3 +1053,20 @@ test "a friend's device on Tailscale signs in by its account with no password; e
   clock data
   expect state me.role == "friend"
   expect tree missing "signin"
+
+test "on a wide web screen the tab sidebar hides for the page's room, and the menu button brings it back"
+  size 1280x800
+  clock data
+  expect tree missing "nav-show"
+  tap "nav-hide"
+  expect state navHidden == true
+  expect tree has "nav-show"
+  tap "nav-show"
+  expect state navHidden == false
+  expect tree missing "nav-show"
+
+test "a phone keeps its tab bar at the bottom, with no menu button"
+  size 390x844
+  clock data
+  expect tree has "tab-home"
+  expect tree missing "nav-show"

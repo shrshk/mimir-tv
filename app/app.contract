@@ -314,6 +314,7 @@ shape Config
 // The TV (Android TV: no pointer at all; the TV's web shell, tvShell; tvOS for tests): a short Home for the remote.
 shape Viewport
   pointer: string
+  width: number
 
 shape TvRow
   key: string
@@ -365,6 +366,7 @@ component App
   state plays = 0 persist
   // mimir-tv's address, set in Settings and kept on this phone; empty: the build's (the mock, in tests).
   state server = "" persist
+  state navHidden = false persist
   state draft = ""
   // Sign-in at the friends' address; the session itself stays in the data module (Keychain), never in state.
   state signName = ""
@@ -464,6 +466,8 @@ component App
   resource device = exactPage() as shape Host
   resource viewport = exactViewport() as shape Viewport
   derive tv = viewport.pointer == "none" or device.platform == "tvos" or tvShell
+  // The web shows the tabs as a sidebar from 840 px wide (Exact's web host): a person can hide it for the page's room.
+  derive wideWeb = device.platform == "web" and viewport.width >= 840 and not tv
   // TV Home: four short rows; the title the remote is on shows large above them.
   resource libraries = loadLibrary(base, "") when base != "" and me.role != "signin" as shape LibraryPage else empty()
   resource libPage = loadLibrary(base, top(nav).params.id) when top(nav).name == "library" as shape LibraryPage else empty()
@@ -916,6 +920,8 @@ component App
   action joinFromLink(link: string)
     if not pending(joined)
       send joined = joinWith(link)
+  action toggleNav
+    navHidden = not navHidden
   action afterJoin
     match joined
       case some(r)
@@ -1012,7 +1018,7 @@ component App
               text `${alerts.length}`
           button press=openSettings aria-label="Settings" testId="settings"
             image "symbol:settings"
-      column flex=1 min-height=0 position="relative"
+      column flex=1 min-height=0 min-width=0 width="100%" position="relative"
         for t in nav.tabs key=t.name
           // The TV's tab row is plain buttons, so the panels the tablist would hide are hidden here.
           column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
@@ -2070,26 +2076,36 @@ component App
             text (aimListed ? "Remove from My list" : "Add to My list")
         else
           text "Open the show to add it to My list" padding=12 testId="menu-source-open"
-      // A phone keeps its tabs at the bottom; a TV puts them on top, where the remote starts.
+      // A phone keeps its tabs at the bottom; a TV puts them on top, where the remote starts. On a wide web screen
+      // they are a sidebar: its footer (shown there only) hides it, and the menu button brings it back.
       if not tv
-        row role="tablist" testId="tabs"
-          button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home")
-            testId="tab-home" flex=1
-            image "symbol:home"
-            text "Home"
-          // A friend has no Live TV (the friends' door refuses it): hidden, not removed, as the tab bar needs.
-          button role="tab" aria-controls="panel-live" aria-selected=(nav.tab == "live") press=pick("live")
-            testId="tab-live" flex=1 display=(friend ? "none" : "flex")
-            image "symbol:radio"
-            text "Live TV"
-          button role="tab" aria-controls="panel-search" aria-selected=(nav.tab == "search") press=pick("search")
-            testId="tab-search" flex=1
-            image "symbol:search"
-            text "Search"
-          button role="tab" aria-controls="panel-mylist" aria-selected=(nav.tab == "mylist") press=pick("mylist")
-            testId="tab-mylist" flex=1
-            image "symbol:heart"
-            text "My list"
+        nav
+          row role="tablist" testId="tabs" display=(wideWeb and navHidden ? "none" : "flex")
+            button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home")
+              testId="tab-home" flex=1
+              image "symbol:home"
+              text "Home"
+            // A friend has no Live TV (the friends' door refuses it): hidden, not removed, as the tab bar needs.
+            button role="tab" aria-controls="panel-live" aria-selected=(nav.tab == "live") press=pick("live")
+              testId="tab-live" flex=1 display=(friend ? "none" : "flex")
+              image "symbol:radio"
+              text "Live TV"
+            button role="tab" aria-controls="panel-search" aria-selected=(nav.tab == "search") press=pick("search")
+              testId="tab-search" flex=1
+              image "symbol:search"
+              text "Search"
+            button role="tab" aria-controls="panel-mylist" aria-selected=(nav.tab == "mylist") press=pick("mylist")
+              testId="tab-mylist" flex=1
+              image "symbol:heart"
+              text "My list"
+          footer display=(wideWeb and not navHidden ? "flex" : "none") padding="8px 12px"
+            button press=toggleNav buttonStyle="plain" testId="nav-hide" aria-label="Hide the menu"
+              image "symbol:menu"
+              text "Hide menu"
+        if wideWeb and navHidden and not isPlayer(top(nav).name)
+          button press=toggleNav position="absolute" top=12 left=12 z-index=10 buttonStyle="bordered"
+            aria-label="Show the menu" testId="nav-show"
+            image "symbol:menu"
       // The friends' address with no session: their Jellyfin name and password, over everything else.
       if signingIn and top(nav).name != "settings" and top(nav).name != "join"
         column position="absolute" inset=0 background-color="-exact-background" testId="signin"
