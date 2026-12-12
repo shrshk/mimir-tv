@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
+import anyio
 import httpx
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import RedirectResponse, Response, StreamingResponse
@@ -280,6 +281,24 @@ def subtitle_tracks(item: dict) -> list[dict]:
 
 def cue_text(text: str) -> str:
     return "\n".join(line.strip() for line in CUE_MARKUP.sub("", text).replace("\\N", "\n").split("\n")).strip()
+
+
+class PlayerResponse(StreamingResponse):
+    """Jellyfin's answer passed on, its stream closed when the response ends, however it ends. Starlette leaves a
+    stream the player walked away from to the garbage collector, whose close then ran inside another request holding
+    the connection pool's lock, waited for that same lock, and every request to Jellyfin hung behind it (2026-12-11:
+    the TV app spun on a title)."""
+
+    def __init__(self, body: Iterator[bytes], **kw) -> None:
+        super().__init__(body, **kw)
+        self.stream = body
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(self.stream.close)
 
 
 STREAM_RECENT = 90  # seconds after its last request that a title still counts as playing (an HLS player asks often)
@@ -1165,7 +1184,7 @@ def router(
         headers = {k: v for k, v in request.headers.items() if k.lower() in ("range", "if-range")}
         r = guard(jf.raw, "/" + path, dict(request.query_params), headers)
         out = {k: v for k, v in r.headers.items() if k.lower() in PASS_HEADERS} | (extra or {})
-        return StreamingResponse(counted(passed_on(r), id_), status_code=r.status_code, headers=out)
+        return PlayerResponse(counted(passed_on(r), id_), status_code=r.status_code, headers=out)
 
     @api.get("/api/jf/playing-now")
     def playing_now():

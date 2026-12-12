@@ -1500,3 +1500,34 @@ def test_the_iphone_gets_surround_sound_mixed_to_stereo(tmp_path, monkeypatch):
     show["MediaSources"][0]["MediaStreams"][1]["Channels"] = 2  # stereo: copied as before
     to = c.get(f"/api/jf/play/{MOVIE}", params={"subs": 1}, follow_redirects=False).headers["location"]
     assert "AllowAudioStreamCopy=true" in to and "TranscodingMaxAudioChannels" not in to
+
+
+def test_a_stream_the_player_walks_away_from_is_closed_by_the_response_not_left_to_the_garbage_collector():
+    # Left to the garbage collector, its close ran inside another request that held the pool's lock, waited for that
+    # same lock, and every request to Jellyfin hung behind it (2026-12-11: the TV app spun on a title).
+    import gc
+
+    import anyio
+
+    from mimir_tv.jf_routes import PlayerResponse, passed_on
+
+    r = Upstream()
+    gone = anyio.Event()
+
+    async def receive():
+        await gone.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if message["type"] == "http.response.body":
+            gone.set()  # the player walks away after the first chunk
+            await anyio.sleep(1)
+
+    scope = {"type": "http", "asgi": {"spec_version": "2.3"}, "method": "GET", "path": "/", "headers": []}
+    body = passed_on(r)  # still referenced, as a reference cycle kept it in the service until a collection
+    gc.disable()
+    try:
+        anyio.run(PlayerResponse(body), scope, receive, send)
+        assert r.closed
+    finally:
+        gc.enable()
