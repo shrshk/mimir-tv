@@ -1,4 +1,4 @@
-"""Another TV, set up like the first: the apps it needs, Immich as its screensaver, and Wholphin signed in.
+"""Another TV, set up like the first: the app it needs, and Wholphin signed in.
 
 Everything else follows the Jellyfin user, so it comes along by itself: Wholphin's home rows (wholphin.py), the
 catalogue's collections (grouping.py), the apps' playlists (onapps.py), titles, posters and badges.
@@ -18,9 +18,7 @@ from mimir_tv.jellyfin import Jellyfin, JellyfinError
 from mimir_tv.tv import Tv, TvError
 
 WHOLPHIN = "com.github.damontecres.wholphin"
-IMMICH_TV = "nl.giejay.android.tv.immich"
-APPS = [("Wholphin", WHOLPHIN), ("Immich TV", IMMICH_TV)]  # both on the Play Store
-SCREENSAVER = f"{IMMICH_TV}/.screensaver.ScreenSaverService"
+APPS = [("Wholphin", WHOLPHIN)]  # on the Play Store
 
 
 def installed(tv: Tv, package: str) -> bool:
@@ -30,14 +28,6 @@ def installed(tv: Tv, package: str) -> bool:
 def open_store(tv: Tv, package: str) -> None:
     """The app's Play Store page on the TV: the person presses Install (nothing is installed from elsewhere)."""
     tv.shell(f"input keyevent KEYCODE_WAKEUP; am start -a android.intent.action.VIEW -d market://details?id={package}")
-
-
-def screensaver(tv: Tv) -> str:
-    return tv.shell("settings get secure screensaver_components").strip()
-
-
-def set_screensaver(tv: Tv) -> None:
-    tv.shell(f"settings put secure screensaver_components {SCREENSAVER}; settings put secure screensaver_enabled 1")
 
 
 def setup(tv: Tv) -> list[str]:
@@ -51,18 +41,11 @@ def setup(tv: Tv) -> list[str]:
         name, pkg = missing[0]
         open_store(tv, pkg)
         lines.append(f"{name}'s Play Store page is open on the TV: press Install, then run this again")
-    if ("Immich TV", IMMICH_TV) not in missing:
-        if screensaver(tv) != SCREENSAVER:
-            set_screensaver(tv)
-            lines.append("Screensaver: set to Immich TV")
-        else:
-            lines.append("Screensaver: Immich TV")
     lines += [
         "Left to do on the TV:",
         "  1. Wholphin: pick this house's server, then Add user: it shows a Quick Connect code;"
         " run this again with --approve CODE",
         "  2. Wholphin: Settings > Home: use the server's layout (the rows this house set up)",
-        "  3. Immich TV: sign in, then Settings > Screensaver: pick the albums it shows",
     ]
     return lines
 

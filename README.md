@@ -80,14 +80,14 @@ passwords.
 
 Most of what makes the TV work lives in Jellyfin on this Mac and follows the Jellyfin user to any TV: Wholphin's home
 rows, the catalogue's collections by language, the apps' "Popular on" playlists, titles, posters and badges. A new TV
-needs its apps, a sign-in and a screensaver:
+needs Wholphin and a sign-in:
 
 1. Pair the TV on the Settings page (TVs), once.
-2. `mimir-tv-setup <tv>`: opens the Play Store page of each missing app on the TV ([Wholphin](https://github.com/damontecres/Wholphin),
-   [Immich TV](https://github.com/giejay/Immich-Android-TV)), one at a time (press Install, run it again), and makes Immich TV the screensaver.
+2. `mimir-tv-setup <tv>`: opens [Wholphin](https://github.com/damontecres/Wholphin)'s Play Store page on the TV when
+   it is missing (press Install, run it again).
 3. In Wholphin, pick the server and Add user: it shows a Quick Connect code. `mimir-tv-setup <tv> --approve CODE`
    signs it in as the house's Jellyfin user, with no password typed on the TV.
-4. Wholphin: Settings → Home → use the server's layout. Immich TV: sign in, then Settings → Screensaver → the albums.
+4. Wholphin: Settings → Home → use the server's layout.
 
 Wholphin's own app settings (playback, theme) stay on each TV.
 

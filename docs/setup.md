@@ -145,8 +145,7 @@ opening their app, "what's on TV" for an assistant, and `mimir-tv-setup`. Watchi
    - Fire TV: Settings → My Fire TV → Developer Options → **ADB debugging** (no Developer Options? My Fire TV →
      About → press the stick's name seven times).
 2. Settings → TVs → **Pair**, then on the TV tick **Always allow from this computer** and OK.
-3. Optional: `mimir-tv-setup <tv>` checks the TV's apps, opens the store page of a missing one, and sets Immich TV as
-   the screensaver.
+3. Optional: `mimir-tv-setup <tv>` checks that the TV has Wholphin, and opens its store page when it is missing.
 
 Accept only a prompt you started: pairing gives this Mac a shell on the TV. Fire TV Sticks that run Vega OS (not
 Android) cannot run Wholphin or pair.

@@ -10,36 +10,30 @@ from mimir_tv.tv import Tv
 
 class FakeTv(Tv):
     def __init__(self, apps):
-        self.apps, self.sent, self.saver = set(apps), [], "com.other/.Saver"
+        self.apps, self.sent = set(apps), []
 
     def shell(self, command, auth_timeout=10):
         self.sent.append(command)
         if command.startswith("pm path "):
             pkg = command.split()[2]
             return f"package:/data/app/{pkg}/base.apk" if pkg in self.apps else ""
-        if command.startswith("settings get secure screensaver_components"):
-            return self.saver + "\n"
-        if command.startswith("settings put secure screensaver_components"):
-            self.saver = command.split()[4].rstrip(";")
         return ""
 
 
-def test_a_new_tv_gets_its_missing_apps_store_page_one_at_a_time_and_immich_as_screensaver():
+def test_a_new_tv_gets_wholphins_store_page_when_it_is_missing_and_nothing_else_is_changed():
     tv = FakeTv(apps=[])
     lines = tvsetup.setup(tv)
-    assert "Wholphin: missing" in lines and "Immich TV: missing" in lines
+    assert "Wholphin: missing" in lines
     stores = [c for c in tv.sent if "market://" in c]
     assert stores == [
         "input keyevent KEYCODE_WAKEUP; am start -a android.intent.action.VIEW"
         " -d market://details?id=com.github.damontecres.wholphin"
-    ]  # one page on the screen at a time
-    assert tv.saver == "com.other/.Saver"  # no screensaver change until Immich TV is there
+    ]
 
-    tv = FakeTv(apps=[tvsetup.WHOLPHIN, tvsetup.IMMICH_TV])
+    tv = FakeTv(apps=[tvsetup.WHOLPHIN])
     lines = tvsetup.setup(tv)
-    assert not any("market://" in c for c in tv.sent)
-    assert tv.saver == tvsetup.SCREENSAVER and "Screensaver: set to Immich TV" in lines
-    assert "Screensaver: Immich TV" in tvsetup.setup(tv)  # already set: left alone
+    assert "Wholphin: installed" in lines
+    assert tv.sent == [f"pm path {tvsetup.WHOLPHIN} 2>/dev/null"]  # only looked: the TV's own settings stay as they are
 
 
 def test_wholphin_signs_in_through_quick_connect_with_the_code_it_shows():
