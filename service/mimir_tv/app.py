@@ -620,6 +620,7 @@ def main() -> None:
             tailscale=tailscale,
             links=links,
             who=identity.caller,
+            allowed=allowed,
         )
     )
     # The MCP endpoint for an assistant (OpenClaw), behind its own token (D8).

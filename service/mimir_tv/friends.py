@@ -244,10 +244,12 @@ def router(
     tailscale: Tailscale | None = None,
     links: profiles.TailnetLinks | None = None,
     who=None,
+    allowed: Callable[[Request], None] = lambda request: None,
 ) -> APIRouter:
     """address: the friends' address (https://tv.home.<domain>:8920). app_link: where friends install mimir tv (the
     TestFlight link; "" until there is one). links, who: each friend's Tailscale account (profiles.TailnetLinks,
-    tailnet.Identity.caller), linked when they join from Tailscale."""
+    tailnet.Identity.caller), linked when they join from Tailscale. allowed: who may manage friends at the home door,
+    as for Settings (wizard.allowed): an invite shares this Mac on Tailscale, so a guest on the Wi-Fi must not make one."""
     api = APIRouter()
     tries: dict[str, list[float]] = {}
 
@@ -256,6 +258,7 @@ def router(
             raise HTTPException(404)
         if profiles.current.get():
             raise HTTPException(403, "Only the owner manages friends")
+        allowed(request)  # as Settings: this Mac or the tailnet, never any device on the Wi-Fi
 
     def admin(method: str, path: str, params: dict | None = None, body: dict | None = None):
         t = profiles.current.set(None)

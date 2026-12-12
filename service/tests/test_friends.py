@@ -5,6 +5,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from mimir_tv.app import create_app
@@ -16,6 +17,7 @@ from mimir_tv.profiles import Sessions, TailnetLinks
 from mimir_tv.tailnet import Caller
 from mimir_tv.tvlink import TvLink
 from mimir_tv.vault import Vault
+from mimir_tv.wizard import allowed
 
 ADMIN_KEY = "secret-key"
 OWNER, KID = "0" * 32, "1" * 32
@@ -358,3 +360,19 @@ def test_the_tailscale_token_is_set_in_settings_checked_first_and_kept_encrypted
     assert TOKEN not in c.get("/api/settings/friends").text
     assert TOKEN.encode() not in (tmp_path / "m.db").read_bytes()
     assert c.post(f"/api/friends/{amy['id']}/invite").json()["tailscale"].startswith("https://login.example/inv")
+
+
+def test_only_this_mac_and_the_tailnet_manage_friends_not_a_guest_on_the_wifi(tmp_path):
+    db = tmp_path / "m.db"
+    jf = Jellyfin("http://jf", ADMIN_KEY, transport=httpx.MockTransport(FakeJellyfin()))
+    app = FastAPI()
+    app.include_router(
+        friends_router(jf, Sessions(db), Invites(db), lambda: {"Family"}, address=lambda: ADDRESS, allowed=allowed)
+    )
+    c = TestClient(app, client=("127.0.0.1", 50000))  # every request comes through Caddy, on this Mac
+    wifi, tailnet = {"X-Forwarded-For": "192.168.1.50"}, {"X-Forwarded-For": "100.101.1.2"}
+    assert c.get("/api/friends", headers=wifi).status_code == 403
+    assert c.post("/api/friends", json={"name": "eve", "libraries": ["Movies"]}, headers=wifi).status_code == 403
+    assert c.post("/api/friends/u1/invite", headers=wifi).status_code == 403
+    assert c.get("/api/friends", headers=tailnet).status_code == 200
+    assert c.get("/api/friends").status_code == 200  # this Mac itself
