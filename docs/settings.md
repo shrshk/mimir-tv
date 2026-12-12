@@ -71,6 +71,7 @@ MIMIR_TV_<NAME> in the environment overrides the file.
 |---|---|---|---|
 | `private_libraries` | `["Stream Live", "On my apps"]` | house | Libraries no friend ever gets: the gate on the friends' port hides even their posters. Add the house's own private ones. |
 | `friends_address` | `""` | house | The friends' address (e.g. https://tv.home.example.com:8920) their invites point at. |
+| `friends_jellyfin_address` | `""` | house | What friends type as the server in a Jellyfin app (e.g. https://jellyfin.home.example.com:8920): in their invite and on Sign in a TV. Empty: not shown. |
 | `app_link` | `""` | house | Where friends install the app (the TestFlight link). |
 | `invite_days` | `7` | house | How long a friend's invite works. |
 | `session_days` | `90` | house | How long a friend stays signed in without opening mimir tv. |

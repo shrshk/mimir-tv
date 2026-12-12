@@ -230,7 +230,7 @@ def test_the_friend_door_needs_a_sign_in_and_takes_no_admin_or_wrong_password(ap
     assert r.status_code == 403 and SIGNED_OUT == [OWNER]  # the owner's Jellyfin sign-in is ended again
     assert c.post("/api/login", json={"name": "amy", "password": "pw"}).status_code == 403  # not at the home door
     friend = signed_in(c)
-    assert c.get("/api/me", headers=friend).json() == {"role": "friend", "name": "amy"}
+    assert c.get("/api/me", headers=friend).json() == {"role": "friend", "name": "amy", "jellyfin": ""}
     assert c.get("/api/me").json() == {"role": "owner", "name": ""}
 
 
@@ -538,7 +538,7 @@ def test_a_friends_tv_signs_in_with_a_code_typed_on_their_phone_and_only_they_re
     assert r["token"] and r["name"] == "amy"
     assert c.post("/api/tv/pair/check", json=check, headers=FRIEND_DOOR).json() == {"token": ""}  # once
     tv_session = FRIEND_DOOR | {"Authorization": f"Bearer {r['token']}"}
-    assert c.get("/api/me", headers=tv_session).json() == {"role": "friend", "name": "amy"}
+    assert c.get("/api/me", headers=tv_session).json() == {"role": "friend", "name": "amy", "jellyfin": ""}
     tv = TvApp(c, "Amy's living room", tv_session)
     assert "Amy's living room" in c.get("/api/connectors", headers=friend).json()["tvs"]
     assert "Amy's living room" not in c.get("/api/connectors").json().get("tvs", [])  # never the owner's

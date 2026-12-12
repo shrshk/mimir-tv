@@ -242,9 +242,15 @@ class Login(BaseModel):
 
 
 def router(
-    jf, sessions: Sessions, private: Callable[[], set[str]] = set, links: TailnetLinks | None = None, who=None
+    jf,
+    sessions: Sessions,
+    private: Callable[[], set[str]] = set,
+    links: TailnetLinks | None = None,
+    who=None,
+    jellyfin: Callable[[], str] = lambda: "",
 ) -> APIRouter:
-    """private: the libraries no friend ever gets (their posters stay hidden from anyone without a token too)."""
+    """private: the libraries no friend ever gets (their posters stay hidden from anyone without a token too).
+    jellyfin: what a friend types as the server in a Jellyfin app (friends_jellyfin_address), shown to friends."""
     api = APIRouter()
 
     @api.get("/api/gate")
@@ -315,7 +321,9 @@ def router(
         p = current.get()
         if not p:
             return {"role": "owner", "name": ""}
-        return {"role": "friend" if p.friend else "profile", "name": p.name}
+        if p.friend:
+            return {"role": "friend", "name": p.name, "jellyfin": jellyfin()}
+        return {"role": "profile", "name": p.name}
 
     @api.get("/api/profiles")
     def profiles():

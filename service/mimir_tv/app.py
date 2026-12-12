@@ -121,6 +121,7 @@ def create_app(
     of_house: Callable[[str], bool] | None = None,
     links: profiles.TailnetLinks | None = None,
     who: Callable | None = None,
+    friends_jellyfin: Callable[[], str] = lambda: "",
 ) -> FastAPI:
     """other_paths(path, request): answers a GET for a path nothing here uses (the provider plugins' own paths), or
     None for a 404. hosts: the names it is reached by besides addresses, .local and tailnet names (None: any).
@@ -152,7 +153,7 @@ def create_app(
     for r in routers:
         app.include_router(r)
     if sessions is not None:
-        app.include_router(profiles.router(jf, sessions, private, links, who))
+        app.include_router(profiles.router(jf, sessions, private, links, who, friends_jellyfin))
     if tv_apps is not None:
         app.include_router(tvlink_router(tv_apps, sessions, jf))
 
@@ -619,6 +620,7 @@ def main() -> None:
             private,
             address=lambda: settings.load(config)["friends_address"],
             app_link=lambda: settings.load(config)["app_link"],
+            jellyfin_address=lambda: settings.load(config)["friends_jellyfin_address"],
             tailscale=tailscale,
             links=links,
             who=identity.caller,
@@ -672,6 +674,7 @@ def main() -> None:
         of_house=identity.of_house,
         links=links,
         who=identity.caller,
+        friends_jellyfin=lambda: settings.load(config)["friends_jellyfin_address"],
     )
     # No access log: query strings carry signed links and, for a plugin's own API, its login.
     uvicorn.run(app, host=cfg["host"], port=cfg["port"], access_log=False)

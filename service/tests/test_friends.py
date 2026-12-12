@@ -25,6 +25,7 @@ FOLDERS = {"Movies": "m" * 32, "Stream": "s" * 32, "Family": "w" * 32, "Collecti
 KINDS = {"Collections": "boxsets"}  # the library Jellyfin adds once any collection exists; else "movies"
 SHOW, EP1, EP2, FILM = "a" * 32, "b" * 32, "c" * 32, "d" * 32
 ADDRESS = "https://tv.home.example.com:8920"
+JELLYFIN = "https://jellyfin.home.example.com:8920"  # what a friend types in a Jellyfin app
 FRIEND_DOOR = {"X-Mimir-Door": "friend"}
 
 
@@ -145,6 +146,7 @@ def setup(tmp_path):
         lambda: {"Family"},
         address=lambda: ADDRESS,
         app_link=lambda: "https://testflight.example/join/x",
+        jellyfin_address=lambda: JELLYFIN,
         tailscale=tailscale,
         links=links,
         who=TAILNET.get,
@@ -159,6 +161,7 @@ def setup(tmp_path):
         tv_apps=TvLink(),
         links=links,
         who=TAILNET.get,
+        friends_jellyfin=lambda: JELLYFIN,
     )
     return TestClient(app), fake, ts
 
@@ -228,19 +231,18 @@ def test_an_invite_signs_the_friend_in_once_with_no_password_anyone_sees(setup):
     r = c.post(f"/api/friends/{amy['id']}/invite").json()
     assert r["tailscale"] == "https://login.example/inv1" and r["tailscale"] in r["text"]
     assert "https://testflight.example/join/x" in r["text"] and r["link"] in r["text"]
+    assert f"In any Jellyfin app (phone, TV or computer), with Tailscale on, the server is {JELLYFIN}" in r["text"]
     assert r["link"].startswith("mimirtv://join?server=https%3A%2F%2Ftv.home.example.com%3A8920&code=")
     assert c.get("/api/friends").json()["friends"][0]["invited"] is True
     code = parse_qs(urlsplit(r["link"]).query)["code"][0]
     # The same invite opens in any browser: the web app at the friends' address, on its join page.
-    assert (
-        r["web"] == f"https://tv.home.example.com:8920/join?code={code}"
-    )
+    assert r["web"] == f"https://tv.home.example.com:8920/join?code={code}"
     assert r["web"] in r["text"]
     assert c.post("/api/join", json={"code": code}).status_code == 404  # only at the friend door
     j = c.post("/api/join", json={"code": code}, headers=FRIEND_DOOR)
     assert j.status_code == 200 and "password" not in j.text
     friend = FRIEND_DOOR | {"Authorization": f"Bearer {j.json()['token']}"}
-    assert c.get("/api/me", headers=friend).json() == {"role": "friend", "name": "amy"}
+    assert c.get("/api/me", headers=friend).json() == {"role": "friend", "name": "amy", "jellyfin": JELLYFIN}
     assert c.post("/api/join", json={"code": code}, headers=FRIEND_DOOR).status_code == 404  # used up
     # A new invite ends the one before it, and its Tailscale invite.
     first = parse_qs(urlsplit(c.post(f"/api/friends/{amy['id']}/invite").json()["link"]).query)["code"][0]

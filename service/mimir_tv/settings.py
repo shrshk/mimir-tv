@@ -95,6 +95,13 @@ SETTINGS = [
         "house",
         "The friends' address (e.g. https://tv.home.example.com:8920) their invites point at.",
     ),
+    Setting(
+        "friends_jellyfin_address",
+        "",
+        FRIENDS,
+        "house",
+        "What friends type as the server in a Jellyfin app (e.g. https://jellyfin.home.example.com:8920): in their invite and on Sign in a TV. Empty: not shown.",
+    ),
     Setting("app_link", "", FRIENDS, "house", "Where friends install the app (the TestFlight link)."),
     Setting("invite_days", 7, FRIENDS, "house", "How long a friend's invite works."),
     Setting("session_days", 90, FRIENDS, "house", "How long a friend stays signed in without opening mimir tv."),

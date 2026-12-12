@@ -839,6 +839,7 @@ test "a friend's invite link joins them, and they sign in their TV with its code
   tap "settings"
   clock settle
   clock data
+  expect text "tv-code-help" == "On your TV, open mimir tv, or Quick Connect in a Jellyfin app with the server https://jellyfin.home.example.com:8920, and type the code it shows here."
   type "tv-code" "999999"
   tap "tv-code-go"
   clock data

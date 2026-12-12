@@ -311,7 +311,7 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path.startswith(OWNER_ONLY):
             self.send(404, b"not found", "text/plain")
         elif u.path == "/api/me":
-            self.json({"role": "friend", "name": "Ana"})
+            self.json({"role": "friend", "name": "Ana", "jellyfin": "https://jellyfin.home.example.com:8920"})
         elif method == "POST" and u.path == "/api/jf/cast":  # the mock's titles are local files: not castable here
             self.send(409, b'{"detail":"This title casts only to a TV that runs Tailscale and the Jellyfin app"}', "application/json")
         elif method == "POST" and u.path == "/api/tv-code":

@@ -237,6 +237,7 @@ shape WhyReply
 shape Me
   role: string
   name: string
+  jellyfin: string  // a friend's: what they type as the server in a Jellyfin app (friends_jellyfin_address), or ""
 
 // One of the house's profiles (a Jellyfin user), for the picker in Settings at home.
 shape HouseProfile
@@ -1250,7 +1251,7 @@ component App
                           row
                             text tvNoteText testId="tv-code-note"
                         footer
-                          text "On your TV, open mimir tv (or Quick Connect in a Jellyfin app) and type the code it shows here."
+                          text (me.jellyfin != "" ? `On your TV, open mimir tv, or Quick Connect in a Jellyfin app with the server ${me.jellyfin}, and type the code it shows here.` : "On your TV, open mimir tv (or Quick Connect in a Jellyfin app) and type the code it shows here.") testId="tv-code-help"
                     if not owner and not friend
                       section
                         row

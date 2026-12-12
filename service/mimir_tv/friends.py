@@ -231,7 +231,8 @@ INVITE_TEXT = """Hi {name}! Here's how to watch with mimir tv.
    In a browser (phone, tablet or computer): {web}
 
 The link works once and ends in {days} days. To sign in your TV's Jellyfin app, choose Quick Connect there and type
-its code in mimir tv (Settings > Sign in a TV)."""
+its code in mimir tv (Settings > Sign in a TV).{jellyfin}"""
+JELLYFIN_LINE = "\nIn any Jellyfin app (phone, TV or computer), with Tailscale on, the server is {address}"
 
 
 def router(
@@ -241,6 +242,7 @@ def router(
     private: Callable[[], set[str]],
     address: Callable[[], str],
     app_link: Callable[[], str] = lambda: "",
+    jellyfin_address: Callable[[], str] = lambda: "",
     tailscale: Tailscale | None = None,
     links: profiles.TailnetLinks | None = None,
     who=None,
@@ -430,6 +432,7 @@ def router(
             join=join,
             web=web,
             days=invites.days(),
+            jellyfin=JELLYFIN_LINE.format(address=jellyfin_address()) if jellyfin_address() else "",
         )
         return {"text": text, "link": join, "web": web, "tailscale": made[1] if made else ""}
 
