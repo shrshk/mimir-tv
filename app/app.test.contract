@@ -848,6 +848,11 @@ test "a friend's invite link joins them, and they sign in their TV with its code
   clock data
   expect text "tv-code-note" == "Your TV is signed in."
 
+test "the browser link (code only, its page already on the friends' address) joins at this app's own server"
+  at "/join?code=good-code-123"
+  clock data
+  expect text "join-server" == "mimir tv at http://127.0.0.1:8790"
+
 test "a pasted message that isn't an invite, or an invite already used, says so"
   at "/join"
   clock data

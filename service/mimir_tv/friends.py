@@ -422,7 +422,7 @@ def router(
                 tailscale.revoke(o)
         server = quote(address(), safe="")
         join = f"mimirtv://join?server={server}&code={code}"
-        web = f"{address()}/join?server={server}&code={code}"  # the web app Caddy serves at the friends' address
+        web = f"{address()}/join?code={code}"  # the web app at the friends' address: its page knows the server
         text = INVITE_TEXT.format(
             name=u["Name"],
             tailscale=made[1] if made else "I'll send it separately.",
