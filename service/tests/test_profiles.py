@@ -187,6 +187,7 @@ def app(tmp_path):
         tvs=Tvs(lambda: [{"name": "Living room TV", "host": "192.0.2.10", "kind": "android"}], tmp_path / "adbkey"),
         tv_apps=TV_APPS[0],
         open_mimir=lambda host: OPENED.append(host) or OPEN_MIMIR[0](host),
+        hidden=lambda: {"Stream"},  # a provider's library: the owner browses it on the provider's own pages
     )
     owner = APIRouter()  # stand-ins for the owner's routes from other modules: each answers 200 at home
     for method, path in [("GET", "/api/alerts"), ("POST", "/api/tv/send"), ("GET", "/api/settings/providers"),
@@ -552,7 +553,8 @@ def test_a_friends_tv_signs_in_with_a_code_typed_on_their_phone_and_only_they_re
 
 def test_your_library_lists_each_accounts_own_libraries(app):
     c, _ = app
-    assert [x["title"] for x in c.get("/api/jf/browse").json()["items"]] == ["Movies", "Stream", "Family"]
+    # The owner browses a provider's library on the provider's pages; a friend can't open those, so theirs lists it.
+    assert [x["title"] for x in c.get("/api/jf/browse").json()["items"]] == ["Movies", "Family"]
     friend = signed_in(c)
     assert [x["title"] for x in c.get("/api/jf/browse", headers=friend).json()["items"]] == ["Movies", "Stream"]
 

@@ -459,7 +459,8 @@ def router(
     @api.get("/api/jf/browse")
     def browse(id: str = ""):
         if not id:
-            skip = hidden()
+            # The owner browses a provider's libraries on its own pages; a friend can't open those, so they list here.
+            skip = set() if friend() else hidden()
             views = [
                 v
                 for v in guard(jf.views)
