@@ -30,7 +30,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from mimir_tv import profiles
@@ -94,19 +94,64 @@ class Invites:
             )
 
 
-class Tailscale:
-    """Share invites for this Mac, made with the owner's Tailscale API access token (a file only the owner reads;
-    Tailscale makes them expire after at most 90 days). Without the file, the owner shares the Mac by hand."""
+TAILSCALE_VAULT = "tailscale"
 
-    def __init__(self, token_file: Path, device: Callable[[], str], transport: httpx.BaseTransport | None = None):
-        self.token_file, self.device = token_file, device
+
+class TailscaleError(Exception):
+    """Why Settings couldn't keep a token, said for the person."""
+
+
+class Tailscale:
+    """Share invites for this Mac, made with the owner's Tailscale API access token. The token is set in Settings >
+    Friends and kept in the vault (vault.py: encrypted in mimir-tv's database, its key in the Keychain), as the
+    providers' logins are: never in settings.json, a plain file or an answer. Tailscale makes it expire after at most
+    90 days; Settings shows when. Without it, the owner shares the Mac by hand."""
+
+    def __init__(self, vault, device: Callable[[], str], transport: httpx.BaseTransport | None = None):
+        self.vault, self.device = vault, device
         self.http = httpx.Client(base_url=TAILSCALE_API, timeout=20, transport=transport)
 
-    def ready(self) -> bool:
-        return self.token_file.exists() and bool(self.device())
+    def _saved(self) -> dict:
+        return self.vault.get(TAILSCALE_VAULT) or {}
 
-    def _auth(self) -> dict:
-        return {"Authorization": f"Bearer {self.token_file.read_text().strip()}"}
+    def ready(self) -> bool:
+        return bool(self._saved().get("token")) and bool(self.device())
+
+    def _auth(self, token: str = "") -> dict:
+        return {"Authorization": f"Bearer {token or self._saved().get('token', '')}"}
+
+    def status(self) -> dict:
+        """What Settings shows: whether a token is saved (never it), this Mac's device id is known, and when it ends."""
+        s = self._saved()
+        return {"token": bool(s.get("token")), "device": bool(self.device()), "expires": s.get("expires", "")}
+
+    def save(self, token: str) -> None:
+        """Tried before it is kept: it must see this Mac. When it ends comes from Tailscale's own record of it."""
+        token = token.strip()
+        if not token:
+            raise TailscaleError("Paste the API access token from Tailscale's admin page (Settings > Keys).")
+        if not self.device():
+            raise TailscaleError("This Mac's Tailscale device id isn't known yet: set up Tailscale on this Mac first.")
+        try:
+            r = self.http.get(f"/device/{self.device()}", headers=self._auth(token))
+        except httpx.HTTPError as e:
+            raise TailscaleError("Tailscale didn't answer. Try again.") from e
+        if r.status_code in (401, 403):
+            raise TailscaleError("Tailscale refused this token. Make a new API access token and paste it.")
+        if r.status_code != 200:
+            raise TailscaleError(f"Tailscale couldn't find this Mac with this token (it answered {r.status_code}).")
+        expires = ""
+        parts = token.split("-")
+        if token.startswith("tskey-api-") and len(parts) > 3:
+            try:
+                k = self.http.get(f"/tailnet/-/keys/{parts[2]}", headers=self._auth(token))
+                expires = str(k.json().get("expires", "")) if k.status_code == 200 else ""
+            except (httpx.HTTPError, ValueError):
+                expires = ""
+        self.vault.put(TAILSCALE_VAULT, {"token": token, "expires": expires})
+
+    def remove(self) -> None:
+        self.vault.delete(TAILSCALE_VAULT)
 
     def invite(self) -> tuple[str, str] | None:
         """(its id, its link), or None when Tailscale didn't make one."""
@@ -125,12 +170,39 @@ class Tailscale:
 
     def revoke(self, invite_id: str) -> None:
         """Best effort: an accepted invite stays accepted (the owner removes a share in Tailscale's admin page)."""
-        if not self.token_file.exists():
+        if not self._saved().get("token"):
             return
         try:
             self.http.delete(f"/device-invites/{invite_id}", headers=self._auth())
         except httpx.HTTPError:
             pass
+
+
+class TailscaleToken(BaseModel):
+    token: str = Field(..., max_length=500)
+
+
+def settings_router(tailscale: Tailscale, allowed: Callable) -> APIRouter:
+    """Settings > Friends: the Tailscale token, for those who may change settings only (a friend never reaches it)."""
+    change = APIRouter(dependencies=[Depends(allowed)])
+
+    @change.get("/api/settings/friends")
+    def shown():
+        return tailscale.status()
+
+    @change.put("/api/settings/friends")
+    def saved(body: TailscaleToken):
+        try:
+            tailscale.save(body.token)
+        except TailscaleError as e:
+            raise HTTPException(400, str(e)) from e
+        return tailscale.status()
+
+    @change.delete("/api/settings/friends", status_code=204)
+    def removed():
+        tailscale.remove()
+
+    return change
 
 
 class NewFriend(BaseModel):

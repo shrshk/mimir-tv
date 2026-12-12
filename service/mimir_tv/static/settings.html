@@ -70,6 +70,7 @@ const CARDS = [
     <div class="checks">${c.all_apps.map(a => `<label class="row"><input type="checkbox" name="app" value="${a.key}" ${c.apps.split(",").map(x => x.trim()).includes(a.key) ? "checked" : ""}> ${esc(a.name)}</label>`).join("")}</div>
     <label>Country (two letters)<input type="text" name="region" maxlength="2" value="${esc(c.region)}"></label>`},
   {key: "subtitles", title: "Subtitles", off: () => subs?.key, form: () => subsForm()},
+  {key: "friends", title: "Friends", off: () => tsx?.token, form: () => friendsForm()},
   {key: "into", title: "Into Jellyfin", form: () => intoForm()},
   {key: "recs", title: "Recommendations", form: c => `
     <p class="mute">Applies at once, on the page and for an assistant. Leave everything unticked for no rules.
@@ -252,6 +253,14 @@ function lines(key) {
         `<div class="line ${r.state === "done" ? "ok" : "opt"}"><span class="mark">${r.state === "done" ? "✓" : r.state === "limit" ? "◷" : "–"}</span>
         <span>${esc(r.title || "A title")} <span class="detail">${esc(r.message)} · ${new Date(r.at * 1000).toLocaleString([], {weekday: "short", hour: "numeric", minute: "2-digit"})}</span></span></div>`).join("") : "");
   }
+  if (key === "friends") {
+    if (!tsx) return "";
+    const ends = tsx.expires ? new Date(tsx.expires) : null;
+    const soon = ends && ends - Date.now() < 14 * 86400000;
+    return `<div class="line ${tsx.token && !soon ? "ok" : "opt"}"><span class="mark">${tsx.token ? (soon ? "◷" : "✓") : "–"}</span><span>${tsx.token
+      ? `Invites share this Mac on Tailscale by themselves${ends ? ` · the token ends ${ends.toLocaleDateString([], {day: "numeric", month: "short", year: "numeric"})}${soon ? ": make a new one soon" : ""}` : ""}`
+      : "Invites: share this Mac on Tailscale by hand, or add a Tailscale token"}</span></div>`;
+  }
   if (key === "recs") {
     const n = cfg.recs_avoid_genres.length, l = cfg.library_languages.length;
     return `<div class="line opt"><span class="mark">–</span><span>${n || l ? `${n ? `Avoiding ${cfg.recs_avoid_genres.map(esc).join(", ")}` : ""}${n && l ? "; " : ""}${l ? `your languages: ${cfg.library_languages.map(esc).join(", ")}` : ""}` : "No rules"}</span></div>`;
@@ -345,6 +354,7 @@ function bind() {
       if (card === "more") body = moreBody(f);
       if (card === "subtitles") body = {api_key: data.api_key || "", username: data.username || "",
         password: data.password || "", forget_login: !!data.forget_login};
+      if (card === "friends") body = {token: data.token || ""};
       if (card === "recs") body = {avoid_genres: [...f.querySelectorAll("[name=avoid]:checked")].map(x => x.value)};
       if (card === "tvs") body = {
         tvs: [...f.querySelectorAll(".tv")].map(r => ({name: r.querySelector("[name=tvname]").value.trim() || "TV",
@@ -353,7 +363,7 @@ function bind() {
       const out = await send("PUT", `api/settings/${card}`, body, msg);
       if (out) {
         msg.className = "msg ok";
-        msg.textContent = card === "subtitles" ? "Saved: OpenSubtitles accepted it. Find CC uses it at once." : card === "more" ? "Saved: applies at once." : card === "into" ? (out.rerun || []).length ? `Saved. Your languages changed: ${out.rerun.length} jobs that read them are running now, one after another (Jobs page).${out.live_tuners_changed ? " Live TV asks for your languages now." : ""}` : `Saved: the jobs apply it (whole catalogue within the hour, On my apps tomorrow, or Run now).${out.live_tuners_changed ? " Live TV asks for your languages now." : ""}` : "Saved.";
+        msg.textContent = card === "subtitles" ? "Saved: OpenSubtitles accepted it. Find CC uses it at once." : card === "friends" ? "Saved: Tailscale accepted it. New invites share this Mac by themselves." : card === "more" ? "Saved: applies at once." : card === "into" ? (out.rerun || []).length ? `Saved. Your languages changed: ${out.rerun.length} jobs that read them are running now, one after another (Jobs page).${out.live_tuners_changed ? " Live TV asks for your languages now." : ""}` : `Saved: the jobs apply it (whole catalogue within the hour, On my apps tomorrow, or Run now).${out.live_tuners_changed ? " Live TV asks for your languages now." : ""}` : "Saved.";
         await load();
       }
     };
@@ -509,6 +519,22 @@ function intoPreview(p) {
 }
 let recsOpts = null;  // genres and languages to choose from (TMDB's own genre list)
 let providers = [], kinds = [];  // the providers set up, and the installed plugins' kinds
+let tsx = null;  // Friends: whether a Tailscale token is saved (never it) and when it ends
+// Friends: invites share this Mac on Tailscale by themselves with an API access token, kept encrypted in mimir-tv.
+function friendsForm() {
+  const t = tsx || {token: false, device: false};
+  return `<p class="mute">Friends are added and invited in the mimir tv app (Settings › Friends). Each invite can
+    share this Mac on Tailscale by itself, with a Tailscale API access token:</p>
+    <ol class="mute" style="margin:0;padding-left:18px;display:grid;gap:4px">
+      <li>Open <a href="https://login.tailscale.com/admin/settings/keys" target="_blank" rel="noopener">Tailscale's Keys page</a>.</li>
+      <li>Under <b>API access tokens</b>, press <b>Generate access token</b>, set it to 90 days (the longest), and copy it.</li>
+      <li>Paste it here.</li>
+    </ol>
+    ${t.device ? "" : `<p class="mute">First set up Tailscale on this Mac: invites need its device id.</p>`}
+    <label>API access token ${t.token ? "(saved; paste a new one to replace it)" : ""}<input type="password" name="token" autocomplete="off"></label>
+    <p class="mute">Save checks it with Tailscale first. It stays encrypted in mimir-tv and is never shown again.
+      Only your tailnet policy decides what friends reach: let shared users reach this Mac's port 8920 only.</p>`;
+}
 let subs = null;  // CC's Find: whether an OpenSubtitles key and login are saved (never them), and its recent searches
 // Subtitles: Find CC in the player looks for English subtitles. Films need nothing; episodes need an OpenSubtitles
 // API key, kept encrypted in mimir-tv (never shown again).
@@ -542,6 +568,7 @@ async function load() {
   await loadProviders();
   into = await fetch("api/settings/into").then(r => r.ok ? r.json() : null).catch(() => null);
   subs = await fetch("api/settings/subtitles").then(r => r.ok ? r.json() : null).catch(() => null);
+  tsx = await fetch("api/settings/friends").then(r => r.ok ? r.json() : null).catch(() => null);
   // Never stuck on "Checking…": a settings call that fails or takes too long says so.
   try {
     const r = await fetch("api/settings", {signal: AbortSignal.timeout(20000)});

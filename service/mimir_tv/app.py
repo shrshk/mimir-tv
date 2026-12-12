@@ -39,10 +39,10 @@ from mimir_tv.alerts import router as alerts_router
 from mimir_tv.catalog import CatalogError, Catalogs
 from mimir_tv.catalog_routes import hidden_libraries, listing, plugin_paths, roots
 from mimir_tv.catalog_routes import libraries as catalog_libraries
-from mimir_tv.strm import remove_show
 from mimir_tv.catalog_routes import router as catalog_router
 from mimir_tv.friends import Invites, Tailscale
 from mimir_tv.friends import router as friends_router
+from mimir_tv.friends import settings_router as tailscale_settings_router
 from mimir_tv.into import router as into_router
 from mimir_tv.jellyfin import Jellyfin, JellyfinError
 from mimir_tv.jf_routes import router as jf_router
@@ -57,6 +57,7 @@ from mimir_tv.recs import router as recs_router
 from mimir_tv.resolver import start_resolver
 from mimir_tv.streaming import Streaming, StreamingError, pick
 from mimir_tv.streaming import router as streaming_router
+from mimir_tv.strm import remove_show
 from mimir_tv.subtitle_account import Account
 from mimir_tv.subtitle_account import router as subtitles_settings_router
 from mimir_tv.subtitles import FFMPEG, Finder, Tools, Yify, sound_of
@@ -604,7 +605,10 @@ def main() -> None:
             remove_copy=remove_copy,
         )
     )
-    # The owner's admin for friends (the app's Settings > Friends): accounts, libraries, titles, invites.
+    # The owner's admin for friends (the app's Settings > Friends): accounts, libraries, titles, invites. Invites
+    # share this Mac on Tailscale with the token set in Settings > Friends (kept in the vault).
+    tailscale = Tailscale(vault, lambda: settings.load(config)["tailscale_device"])
+    routers.append(tailscale_settings_router(tailscale, allowed))
     routers.append(
         friends_router(
             jf,
@@ -613,7 +617,7 @@ def main() -> None:
             private,
             address=lambda: settings.load(config)["friends_address"],
             app_link=lambda: settings.load(config)["app_link"],
-            tailscale=Tailscale(config / "tailscale-api-token", lambda: settings.load(config)["tailscale_device"]),
+            tailscale=tailscale,
             links=links,
             who=identity.caller,
         )

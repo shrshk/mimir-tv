@@ -74,7 +74,7 @@ MIMIR_TV_<NAME> in the environment overrides the file.
 | `app_link` | `""` | house | Where friends install the app (the TestFlight link). |
 | `invite_days` | `7` | house | How long a friend's invite works. |
 | `session_days` | `90` | house | How long a friend stays signed in without opening mimir tv. |
-| `tailscale_device` | `""` | advanced | This Mac's Tailscale device id, for share invites (with the API token in tailscale-api-token beside the Jellyfin key; without it the owner shares the Mac by hand). |
+| `tailscale_device` | `""` | advanced | This Mac's Tailscale device id, for share invites (with the Tailscale API token set in Settings > Friends; without it the owner shares the Mac by hand). |
 | `house_tailscale_logins` | `[]` | house | Tailscale logins of the house's other people, let in at the home door like the owner (the account this Mac is signed in with); any other Tailscale account there is refused. |
 
 ## Backups

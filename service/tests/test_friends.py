@@ -10,10 +10,12 @@ from fastapi.testclient import TestClient
 from mimir_tv.app import create_app
 from mimir_tv.friends import Invites, Tailscale
 from mimir_tv.friends import router as friends_router
+from mimir_tv.friends import settings_router as tailscale_settings_router
 from mimir_tv.jellyfin import Jellyfin
 from mimir_tv.profiles import Sessions, TailnetLinks
 from mimir_tv.tailnet import Caller
 from mimir_tv.tvlink import TvLink
+from mimir_tv.vault import Vault
 
 ADMIN_KEY = "secret-key"
 OWNER, KID = "0" * 32, "1" * 32
@@ -97,12 +99,20 @@ class FakeJellyfin:
         return httpx.Response(404)
 
 
+TOKEN = "tskey-api-k123-secretpart"
+
+
 class FakeTailscale:
     def __init__(self):
         self.made, self.revoked = 0, []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        assert request.headers["authorization"] == "Bearer ts-token"
+        if request.headers["authorization"] != f"Bearer {TOKEN}":
+            return httpx.Response(401, json={"message": "API token invalid"})
+        if request.method == "GET" and request.url.path == "/api/v2/device/dev1":
+            return httpx.Response(200, json={"id": "dev1"})
+        if request.method == "GET" and request.url.path == "/api/v2/tailnet/-/keys/k123":
+            return httpx.Response(200, json={"id": "k123", "expires": "2027-03-11T10:00:00Z"})
         if request.method == "POST" and request.url.path == "/api/v2/device/dev1/device-invites":
             assert json.loads(request.content) == [{"multiUse": False, "allowExitNode": False}]
             self.made += 1
@@ -121,7 +131,9 @@ def setup(tmp_path):
     jf = Jellyfin("http://jf", ADMIN_KEY, transport=httpx.MockTransport(fake))
     db = tmp_path / "m.db"
     sessions, links = Sessions(db), TailnetLinks(db)
-    (tmp_path / "ts").write_text("ts-token")
+    vault = Vault(db, lambda: b"k" * 32)
+    tailscale = Tailscale(vault, lambda: "dev1", transport=httpx.MockTransport(ts))
+    vault.put("tailscale", {"token": TOKEN})
     api = friends_router(
         jf,
         sessions,
@@ -129,7 +141,7 @@ def setup(tmp_path):
         lambda: {"Family"},
         address=lambda: ADDRESS,
         app_link=lambda: "https://testflight.example/join/x",
-        tailscale=Tailscale(tmp_path / "ts", lambda: "dev1", transport=httpx.MockTransport(ts)),
+        tailscale=tailscale,
         links=links,
         who=TAILNET.get,
     )
@@ -137,6 +149,7 @@ def setup(tmp_path):
         jf,
         tmp_path / "picks",
         api,
+        tailscale_settings_router(tailscale, lambda: None),
         sessions=sessions,
         private=lambda: {"Family"},
         tv_apps=TvLink(),
@@ -327,3 +340,21 @@ def test_a_friend_who_joined_from_tailscale_signs_in_from_it_with_no_password_an
     assert c.post("/api/tailnet-sign-in", headers={"X-Forwarded-For": AMY_TS}).status_code == 404  # the home door
     assert c.patch(f"/api/friends/{amy['id']}", json={"enabled": False}).json()["enabled"] is False
     assert caddy.post("/api/tailnet-sign-in", headers=FRIEND_DOOR | {"X-Forwarded-For": AMY_TS}).status_code == 404
+
+
+def test_the_tailscale_token_is_set_in_settings_checked_first_and_kept_encrypted(setup, tmp_path):
+    c, _, _ = setup
+    c.delete("/api/settings/friends")
+    assert c.get("/api/settings/friends").json() == {"token": False, "device": True, "expires": ""}
+    amy = add(c)
+    assert c.post(f"/api/friends/{amy['id']}/invite").json()["tailscale"] == ""  # no token: shared by hand
+    # Tailscale refuses it: nothing is kept.
+    r = c.put("/api/settings/friends", json={"token": "tskey-api-k999-wrong"})
+    assert r.status_code == 400 and "Tailscale" in r.json()["detail"]
+    assert c.get("/api/settings/friends").json()["token"] is False
+    # Tailscale takes it: kept, with when it ends; the token itself never comes back, nor sits readable on disk.
+    r = c.put("/api/settings/friends", json={"token": f"  {TOKEN} "})
+    assert r.status_code == 200 and r.json() == {"token": True, "device": True, "expires": "2027-03-11T10:00:00Z"}
+    assert TOKEN not in c.get("/api/settings/friends").text
+    assert TOKEN.encode() not in (tmp_path / "m.db").read_bytes()
+    assert c.post(f"/api/friends/{amy['id']}/invite").json()["tailscale"].startswith("https://login.example/inv")

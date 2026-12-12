@@ -103,7 +103,7 @@ SETTINGS = [
         "",
         FRIENDS,
         "advanced",
-        "This Mac's Tailscale device id, for share invites (with the API token in tailscale-api-token beside the Jellyfin key; without it the owner shares the Mac by hand).",
+        "This Mac's Tailscale device id, for share invites (with the Tailscale API token set in Settings > Friends; without it the owner shares the Mac by hand).",
     ),
     Setting(
         "house_tailscale_logins",
