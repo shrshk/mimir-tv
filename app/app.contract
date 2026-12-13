@@ -2148,7 +2148,7 @@ component App
                 input type="password" value=signPassword input=editSignPassword submit=signIn placeholder="Password"
                   autocomplete="current-password" aria-label="Password" testId="sign-password" flex=1 min-width=0
               footer
-                text "The name and password you were given for Jellyfin."
+                text "Got an invite? You don't need a password: tap Join with an Invite below."
             section
               button press=signIn testId="sign-in"
                 disabled=(signName.trim() == "" or signPassword == "" or pending(signedIn))
