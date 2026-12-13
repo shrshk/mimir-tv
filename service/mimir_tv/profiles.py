@@ -64,6 +64,7 @@ FRIEND_ROUTES = [
         ("GET", r"/api/jf/browse"),
         ("GET", r"/api/jf/title"),
         ("GET", r"/api/jf/people"),
+        ("GET", r"/api/jf/(channels|live|programmes)"),  # Live TV: Jellyfin refuses a friend without it
         ("GET", rf"/api/jf/(show|next|person|play)/{ID}"),
         ("GET", rf"/api/jf/subtitles/{ID}(/[0-9]{{1,3}})?"),
         ("GET", rf"/api/jf/resume/{ID}"),
@@ -322,7 +323,9 @@ def router(
         if not p:
             return {"role": "owner", "name": ""}
         if p.friend:
-            return {"role": "friend", "name": p.name, "jellyfin": jellyfin()}
+            user = jf.who_is(p.token) or {}
+            live = bool((user.get("Policy") or {}).get("EnableLiveTvAccess"))  # the owner picked Live TV for them
+            return {"role": "friend", "name": p.name, "jellyfin": jellyfin(), "live": live}
         return {"role": "profile", "name": p.name}
 
     @api.get("/api/profiles")

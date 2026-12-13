@@ -47,7 +47,7 @@ class Jellyfin:
             transport=transport,
         )
         self._user = ""
-        self._views: dict[str, tuple[float, set[str]]] = {}  # a friend's libraries, for a few minutes
+        self._views: dict[str, tuple[float, set[str], bool]] = {}  # a friend's libraries and Live TV, a few minutes
         self._seen: dict[tuple[str, str], tuple[float, bool]] = {}  # (friend, item) → may they, for a few minutes
         self._tokens: dict[str, tuple[float, dict | None]] = {}  # a client's token → its user, for a few minutes
 
@@ -300,12 +300,24 @@ class Jellyfin:
             rules = self._views.get(p.id)
             if not rules or rules[0] < now:
                 found = (self._call("GET", "/UserViews", {"userId": p.id}) or {}).get("Items", [])
-                rules = self._views[p.id] = (now + 300, {v["Id"] for v in found})
-            ok = all(lib in rules[1] for lib, _ in self.libraries_of(item_id))
+                live = bool(((self._call("GET", f"/Users/{p.id}") or {}).get("Policy") or {}).get("EnableLiveTvAccess"))
+                rules = self._views[p.id] = (now + 300, {v["Id"] for v in found}, live)
+            libs = self.libraries_of(item_id)
+            # A live channel or programme is in no library: Live TV's own switch (the owner's pick) decides.
+            ok = all(lib in rules[1] for lib, _ in libs) and (bool(libs) or rules[2] or not self._live(item_id))
         except JellyfinError:
             ok = False
         self._seen[(p.id, item_id)] = (now + 300, ok)
         return ok
+
+    def _live(self, item_id: str) -> bool:
+        """Whether an item is Live TV's (a channel, or a programme in its guide), read as the owner."""
+        t = current.set(None)
+        try:
+            items = (self._call("GET", "/Items", {"Ids": item_id, "userId": self.user()}) or {}).get("Items", [])
+        finally:
+            current.reset(t)
+        return any(i.get("Type") in ("TvChannel", "LiveTvProgram", "Program") for i in items)
 
     def who_is(self, token: str) -> dict | None:
         """The Jellyfin user a client's token belongs to (None: no token, or not a valid one)."""

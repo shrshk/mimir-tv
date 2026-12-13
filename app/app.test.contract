@@ -643,6 +643,7 @@ test "the friends' address asks to sign in; a wrong password says so; the right 
   expect tree has "resume-m5"
   expect state friend == true
   expect tree missing "doodle"
+  expect state liveTab == false
   reload
   clock data
   expect tree missing "signin"
@@ -826,6 +827,39 @@ test "the owner adds a friend, picks their libraries, invites them, makes a pass
   clock data
   expect tree missing "friend-f2"
   expect text "friend-line-f1" == "Movies"
+
+test "the owner gives a friend Live TV and takes it back"
+  clock data
+  tap "settings"
+  clock settle
+  clock data
+  tap "open-friends"
+  clock settle
+  clock data
+  tap "friend-f1"
+  clock settle
+  clock data
+  tap "lib-Live TV"
+  clock data
+  expect text "friend-line-f1" == "Live TV, Movies"
+  tap "lib-Live TV"
+  clock data
+  expect text "friend-line-f1" == "Movies"
+
+test "a friend given Live TV has its tab and its channels"
+  tap "settings"
+  clock settle
+  type "server" "http://127.0.0.1:8790/friend-live"
+  tap "save"
+  clock data
+  type "sign-name" "ana"
+  type "sign-password" "pw"
+  tap "sign-in"
+  clock data
+  expect state liveTab == true
+  tap "tab-live"
+  clock data
+  expect text "now-c2" == "Gertie the Dinosaur"
 
 test "a friend's invite link joins them, and they sign in their TV with its code"
   at "/join?server=http%3A%2F%2F127.0.0.1%3A8790%2Ffriend&code=good-code-123"

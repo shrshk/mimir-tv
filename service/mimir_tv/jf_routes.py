@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 from mimir_tv.jellyfin import Jellyfin, JellyfinError
 from mimir_tv.kodi import Kodi, KodiError
 from mimir_tv.mylist import LIVE_LIST, ListDates
-from mimir_tv.profiles import bearer, friend
+from mimir_tv.profiles import bearer, current, friend, who
 from mimir_tv.streaming import APPS
 from mimir_tv.subtitles import Finder
 from mimir_tv.tv import TvError, Tvs, aimed, tv_address
@@ -493,25 +493,31 @@ def router(
         return sorted(out, key=lambda x: (not x["on_now"], x["start"]))
 
     fetch = fetch or (lambda url: httpx.get(url, timeout=30, follow_redirects=True).text)
-    chans: dict = {"at": 0.0, "list": [], "groups_at": 0.0, "groups": {}}  # Live TV's channels; the tuners' groups
+    chans: dict = {"lists": {}, "groups_at": 0.0, "groups": {}}  # Live TV's channels by profile; the tuners' groups
 
     def channel_list() -> list[dict]:
-        """Jellyfin's channels, kept two minutes (5,000 and more: asked for once, not on every page)."""
-        if time.time() - chans["at"] > 120:
-            chans["list"], chans["at"] = guard(jf.all_channels), time.time()
-        return chans["list"]
+        """Jellyfin's channels, kept two minutes (5,000 and more: asked for once, not on every page), for each profile
+        apart: each has its own favourites and watched channels."""
+        at, found = chans["lists"].get(who(), (0.0, []))
+        if time.time() - at > 120:
+            found = guard(jf.all_channels)
+            chans["lists"][who()] = (time.time(), found)
+        return found
 
     def tuner_groups() -> dict[str, str]:
         """A channel's group (group-title) by its name, read from the playlists Live TV's tuners read (Jellyfin keeps
         no groups), in the playlists' order; kept an hour."""
         if time.time() - chans["groups_at"] > 3600:
             groups: dict[str, str] = {}
+            t = current.set(None)  # the tuners' settings are the owner's to read, whoever asks
             try:
                 for url in jf.tuner_urls():
                     for m in re.finditer(r'#EXTINF[^\n]*?group-title="([^"]*)"[^\n]*,([^\n]*)', fetch(url)):
                         groups.setdefault(m.group(2).strip(), m.group(1).strip())
             except (JellyfinError, httpx.HTTPError):
                 pass  # no groups this time
+            finally:
+                current.reset(t)
             chans["groups"], chans["groups_at"] = groups, time.time()
         return chans["groups"]
 
@@ -881,7 +887,11 @@ def router(
     def friend_play(item: dict, request: Request) -> RedirectResponse:
         """A friend's play (profiles.py; Jellyfin already refused what their account can't see): a provider's title
         straight from the provider, anything else through Jellyfin as them (their session token rides along, since
-        a player sends no headers). No live channels for friends yet."""
+        a player sends no headers). A live channel only when the owner gave them Live TV (else Jellyfin refuses)."""
+        if item.get("Type") == "TvChannel":
+            return RedirectResponse(
+                "/jf/" + live_source(item["Id"], guard(jf.live_stream, item["Id"])) + "&mt=" + bearer(request), 302
+            )
         if item.get("Type") not in PLAYABLE:
             raise HTTPException(400, "not a video")
         if dates and item.get("SeriesId"):

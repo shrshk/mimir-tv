@@ -193,10 +193,10 @@ const sources: Sources = {
   // no session, or one that ended).
   loadMe: async ([base]) => {
     const r = await fetch(`${base}/api/me`, signed());
-    if (r.status === 401) return { role: 'signin', name: '', jellyfin: '' };
+    if (r.status === 401) return { role: 'signin', name: '', jellyfin: '', live: false };
     if (!r.ok) throw new Error(`mimir-tv answered ${r.status}`);
-    const me = (await r.json()) as { role: string; name: string; jellyfin?: string };
-    return { role: me.role, name: me.name ?? '', jellyfin: me.jellyfin ?? '' };
+    const me = (await r.json()) as { role: string; name: string; jellyfin?: string; live?: boolean };
+    return { role: me.role, name: me.name ?? '', jellyfin: me.jellyfin ?? '', live: me.live ?? me.role !== 'friend' };
   },
   signIn: async ([base, name, password], store) => {
     const r = await fetch(`${base}/api/login`, {

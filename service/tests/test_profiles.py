@@ -21,6 +21,7 @@ from mimir_tv.tvlink import TvLink
 ADMIN_KEY, FRIEND_TOKEN, KID_TOKEN = "secret-key", "friend-jf-token", "kid-jf-token"
 OWNER, FRIEND, KID = "u1", "f1", "k1"  # KID: another profile of the house (not hidden, no password)
 FILM, FAMILY, STREAM_FILM, SHOW, EP1 = "a" * 32, "b" * 32, "c" * 32, "d" * 32, "e" * 32
+CHANNEL = "7" * 32  # a Live TV channel: in no library
 PROVIDER_LINK = "https://cdn.provider.example/film.mp4?sig=fresh"
 
 
@@ -46,6 +47,7 @@ ITEMS = {
         MediaSources=[{"Id": STREAM_FILM, "Path": "https://lan.example/play?p=p1&path=https%3A%2F%2Fsrc.example%2Ff"}],
     ),
     EP1: film(EP1, "Pilot", Type="Episode", SeriesId=SHOW, SeriesName="A Show"),
+    CHANNEL: {"Id": CHANNEL, "Name": "News 24", "Type": "TvChannel", "ImageTags": {"Primary": "x"}},
 }
 LIBRARY = {FILM: "movies", FAMILY: "family", STREAM_FILM: "stream", EP1: "stream"}  # each item's library
 VIEWS = {
@@ -116,6 +118,20 @@ def fake(request: httpx.Request) -> httpx.Response:
         return httpx.Response(204)
     if "userId" in q and q["userId"] != me and me != OWNER:
         return httpx.Response(403)  # a user's token can't read another user's data
+    live = me == OWNER or bool(POLICY.get(me, {}).get("EnableLiveTvAccess"))
+    if p == "/LiveTv/Channels" or p == f"/Items/{CHANNEL}/PlaybackInfo":
+        if not live:
+            return httpx.Response(403)  # like the real one: Live TV needs the account's Live TV switch
+        if p == "/LiveTv/Channels":  # each account's own favourites
+            return httpx.Response(200, json={"Items": [ITEMS[CHANNEL] | {"UserData": {"IsFavorite": me == OWNER}}]})
+        url = f"/videos/{CHANNEL}/master.m3u8?LiveStreamId=ls1&api_key=whoever"
+        return httpx.Response(200, json={"MediaSources": [{"TranscodingUrl": url}]})
+    if p == "/System/Configuration/livetv":  # the tuners: the owner's settings
+        if me != OWNER:
+            return httpx.Response(403)
+        return httpx.Response(200, json={"TunerHosts": [{"Type": "m3u", "Url": "http://tuner.example/list.m3u"}]})
+    if p == "/LiveTv/Programs":
+        return httpx.Response(200, json={"Items": []})
     if p == "/UserItems/Resume":
         return httpx.Response(200, json={"Items": [ITEMS[i] for i in RESUME[q["userId"]]]})
     if (
@@ -143,7 +159,7 @@ def fake(request: httpx.Request) -> httpx.Response:
                                          {"Id": "root", "Type": "UserRootFolder"}] if lib else [])  # fmt: skip
     if p == "/Users/Me":
         return httpx.Response(200, json={"Id": me, "Name": "amy" if me == FRIEND else "boss",
-                                         "Policy": {"IsAdministrator": me == OWNER}})  # fmt: skip
+                                         "Policy": POLICY.get(me, {}) | {"IsAdministrator": me == OWNER}})  # fmt: skip
     if p == "/Items" and "SearchTerm" in q:
         seen = SEEN_BY[q["userId"]] if "userId" in q else set(ITEMS)
         words = q["SearchTerm"].lower().split()
@@ -188,6 +204,7 @@ def app(tmp_path):
         tv_apps=TV_APPS[0],
         open_mimir=lambda host: OPENED.append(host) or OPEN_MIMIR[0](host),
         hidden=lambda: {"Stream"},  # a provider's library: the owner browses it on the provider's own pages
+        fetch=lambda url: '#EXTINF:-1 group-title="English · News",News 24\nhttp://tuner.example/1\n',
     )
     owner = APIRouter()  # stand-ins for the owner's routes from other modules: each answers 200 at home
     for method, path in [("GET", "/api/alerts"), ("POST", "/api/tv/send"), ("GET", "/api/settings/providers"),
@@ -231,7 +248,7 @@ def test_the_friend_door_needs_a_sign_in_and_takes_no_admin_or_wrong_password(ap
     assert r.status_code == 403 and SIGNED_OUT == [OWNER]  # the owner's Jellyfin sign-in is ended again
     assert c.post("/api/login", json={"name": "amy", "password": "pw"}).status_code == 403  # not at the home door
     friend = signed_in(c)
-    assert c.get("/api/me", headers=friend).json() == {"role": "friend", "name": "amy", "jellyfin": ""}
+    assert c.get("/api/me", headers=friend).json() == {"role": "friend", "name": "amy", "jellyfin": "", "live": False}
     assert c.get("/api/me").json() == {"role": "owner", "name": ""}
 
 
@@ -241,7 +258,6 @@ def test_a_friend_reaches_only_the_friend_routes(app):
     for method, path in [
         ("GET", "/api/alerts"),
         ("POST", "/api/tv/send"),
-        ("GET", "/api/jf/channels"),
         ("GET", "/api/libraries"),
         ("GET", "/api/settings/providers"),
         ("POST", "/mcp"),
@@ -539,7 +555,12 @@ def test_a_friends_tv_signs_in_with_a_code_typed_on_their_phone_and_only_they_re
     assert r["token"] and r["name"] == "amy"
     assert c.post("/api/tv/pair/check", json=check, headers=FRIEND_DOOR).json() == {"token": ""}  # once
     tv_session = FRIEND_DOOR | {"Authorization": f"Bearer {r['token']}"}
-    assert c.get("/api/me", headers=tv_session).json() == {"role": "friend", "name": "amy", "jellyfin": ""}
+    assert c.get("/api/me", headers=tv_session).json() == {
+        "role": "friend",
+        "name": "amy",
+        "jellyfin": "",
+        "live": False,
+    }
     tv = TvApp(c, "Amy's living room", tv_session)
     assert "Amy's living room" in c.get("/api/connectors", headers=friend).json()["tvs"]
     assert "Amy's living room" not in c.get("/api/connectors").json().get("tvs", [])  # never the owner's
@@ -639,3 +660,41 @@ def test_a_friend_signed_in_from_tailscale_is_theirs_only_from_that_account(app)
     r = caddy.post("/api/login", json=login, headers=FRIEND_DOOR | {"X-Forwarded-For": OTHER_TS})
     assert r.status_code == 403 and "own Tailscale account" in r.json()["detail"]
     assert caddy.get("/api/me", headers=session | {"X-Forwarded-For": "192.168.1.30"}).status_code == 200  # at home
+
+
+@pytest.mark.parametrize("given", [False, True])
+def test_a_friend_has_live_tv_only_when_the_owner_gave_it(app, given):
+    c, _ = app
+    POLICY[FRIEND]["EnableLiveTvAccess"] = given
+    h = signed_in(c)
+    assert c.get("/api/me", headers=h).json()["live"] is given
+    channels = c.get("/api/jf/channels", headers=h)
+    play = c.get(f"/api/jf/play/{CHANNEL}", headers=h, follow_redirects=False)
+    stream = c.get(f"/jf/Videos/{CHANNEL}/master.m3u8?LiveStreamId=ls1", headers=h)
+    if given:
+        assert [x["name"] for x in channels.json()["channels"]] == ["News 24"]
+        assert play.status_code == 302
+        token = h["Authorization"][7:]
+        assert play.headers["location"] == f"/jf/Videos/{CHANNEL}/master.m3u8?LiveStreamId=ls1&mt={token}"
+        assert stream.status_code == 200
+    else:
+        assert channels.status_code != 200
+        assert play.status_code != 302
+        assert stream.status_code == 404
+
+
+def test_live_tvs_favourites_are_each_profiles_own_and_its_groups_read_as_the_owner(app):
+    c, _ = app
+    POLICY[FRIEND]["EnableLiveTvAccess"] = True
+    friend = c.get("/api/jf/channels", headers=signed_in(c)).json()  # the friend asks first
+    owner = c.get("/api/jf/channels").json()
+    assert [(x["fav"], x["group"]) for x in friend["channels"]] == [(False, "English · News")]
+    assert [(x["fav"], x["group"]) for x in owner["channels"]] == [(True, "English · News")]
+
+
+@pytest.mark.parametrize("given", [False, True])
+def test_jellyfin_on_the_friends_port_lets_a_friend_play_live_tv_only_when_given_it(app, given):
+    c, _ = app
+    POLICY[FRIEND]["EnableLiveTvAccess"] = given
+    assert gate(c, f"/Items/{CHANNEL}/PlaybackInfo", FRIEND_TOKEN) == (200 if given else 403)
+    assert gate(c, f"/Videos/{CHANNEL}/master.m3u8?LiveStreamId=ls1", FRIEND_TOKEN) == (200 if given else 403)

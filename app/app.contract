@@ -238,6 +238,7 @@ shape Me
   role: string
   name: string
   jellyfin: string  // a friend's: what they type as the server in a Jellyfin app (friends_jellyfin_address), or ""
+  live: bool  // a friend's: the owner gave them Live TV (the owner and the house's profiles always have it)
 
 // One of the house's profiles (a Jellyfin user), for the picker in Settings at home.
 shape HouseProfile
@@ -430,9 +431,10 @@ component App
   derive friendsElsewhere = config.admin != "" and server.trim() == ""
   resource me = loadMe(base) when base != "" as shape Me else empty()
   derive signingIn = me.role == "signin"
-  // A friend's profile: the owner's parts (Live TV, the TV doodle, Alerts) are hidden; the server refuses them. A
-  // friend plays on their own TV or Chromecast that runs Tailscale.
+  // A friend's profile: the owner's parts (the TV doodle, Alerts) are hidden; the server refuses them. Live TV only
+  // when the owner gave it to them. A friend plays on their own TV or Chromecast that runs Tailscale.
   derive friend = me.role == "friend"
+  derive liveTab = not friend or me.live
   mutation signedIn as shape SignReply refreshes me, home, list, tvs, alerts, extras, sources then afterSignIn
   derive signError = pending(signedIn) ? "" : failed(signedIn) ? "mimir-tv didn't answer. Try again." : match signedIn { case some(r) => r.error, case none => "" }
   mutation signedOut as shape SignReply refreshes me, home, list
@@ -1017,7 +1019,7 @@ component App
         // A tablist is the platform's bottom bar wherever it is written: the TV's is a row of buttons on top.
         // Alerts and Settings at its right, on every tab (a phone has them in Home's header).
         row gap=16 padding="16px 48px 0" align-items="center" testId="tabs"
-          for tb in (friend ? ["home", "search", "mylist"] : ["home", "live", "search", "mylist"]) key=tb
+          for tb in (liveTab ? ["home", "live", "search", "mylist"] : ["home", "search", "mylist"]) key=tb
             button press=pick(tb) testId=`tab-${tb}` aria-pressed=(nav.tab == tb)
               buttonStyle=(nav.tab == tb ? "filled" : "bordered")
               image (tb == "home" ? "symbol:home" : tb == "live" ? "symbol:radio" : tb == "search" ? "symbol:search" : "symbol:heart")
@@ -2106,9 +2108,9 @@ component App
               testId="tab-home" flex=1
               image "symbol:home"
               text "Home"
-            // A friend has no Live TV (the friends' door refuses it): hidden, not removed, as the tab bar needs.
+            // A friend the owner didn't give Live TV (Jellyfin refuses them): hidden, not removed, as the tab bar needs.
             button role="tab" aria-controls="panel-live" aria-selected=(nav.tab == "live") press=pick("live")
-              testId="tab-live" flex=1 display=(friend ? "none" : "flex")
+              testId="tab-live" flex=1 display=(liveTab ? "flex" : "none")
               image "symbol:radio"
               text "Live TV"
             button role="tab" aria-controls="panel-search" aria-selected=(nav.tab == "search") press=pick("search")

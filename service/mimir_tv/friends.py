@@ -37,6 +37,7 @@ from mimir_tv import profiles
 from mimir_tv.jellyfin import JellyfinError
 
 HIDDEN = "mimir-hidden"
+LIVE = "Live TV"  # picked like a library: Jellyfin's Live TV (its channels and guide), not a folder
 NAME = r"^[A-Za-z0-9][A-Za-z0-9 ._@-]{0,39}$"
 INVITE_DAYS = 7
 JOINS, JOIN_WINDOW = 10, 600  # join tries an address may make in the window
@@ -301,7 +302,8 @@ def router(
         return {
             "id": u["Id"],
             "name": u.get("Name") or "",
-            "libraries": sorted(by_id[i] for i in p.get("EnabledFolders") or [] if i in by_id),
+            "libraries": sorted(by_id[i] for i in p.get("EnabledFolders") or [] if i in by_id)
+            + ([LIVE] if p.get("EnableLiveTvAccess") else []),
             "enabled": not p.get("IsDisabled"),
             "mbps": round((p.get("RemoteClientBitrateLimit") or 0) / 1e6),
             "last_seen": (u.get("LastActivityDate") or "")[:10],
@@ -323,7 +325,7 @@ def router(
         by_id = {v: k for k, v in known.items()}
         pending = invites.pending()
         return {
-            "libraries": sorted(known),
+            "libraries": [*sorted(known), LIVE],
             "friends": sorted((view(u, by_id, pending) for u in friends()), key=lambda f: f["name"].lower()),
             "tailscale": bool(tailscale and tailscale.ready()),
             "app_link": app_link(),
@@ -340,19 +342,19 @@ def router(
         if any((u.get("Name") or "").lower() == body.name.lower() for u in admin("GET", "/Users") or []):
             raise HTTPException(409, f"{body.name} already has an account")
         known = folders()
-        wanted = checked(body.libraries, known)
+        wanted = checked(body.libraries, known | {LIVE: ""})
         user = admin("POST", "/Users/New", body={"Name": body.name, "Password": secrets.token_urlsafe(24)})
         policy = (user.get("Policy") or {}) | {
             "IsAdministrator": False,
             "IsHidden": True,
             "IsDisabled": False,
             "EnableAllFolders": False,
-            "EnabledFolders": [known[n] for n in wanted],
+            "EnabledFolders": [known[n] for n in wanted if n != LIVE],
             "BlockedTags": [HIDDEN],
             "AllowedTags": [],
             "EnableAllChannels": False,
             "EnabledChannels": [],
-            "EnableLiveTvAccess": False,
+            "EnableLiveTvAccess": LIVE in wanted,
             "EnableLiveTvManagement": False,
             "EnableContentDeletion": False,
             "EnableContentDeletionFromFolders": [],
@@ -379,7 +381,9 @@ def router(
         policy = dict(u.get("Policy") or {})
         if body.libraries is not None:
             known = folders()
-            policy["EnabledFolders"] = [known[n] for n in checked(body.libraries, known)]
+            wanted = checked(body.libraries, known | {LIVE: ""})
+            policy["EnabledFolders"] = [known[n] for n in wanted if n != LIVE]
+            policy["EnableLiveTvAccess"] = LIVE in wanted
         if body.mbps is not None:
             policy["RemoteClientBitrateLimit"] = body.mbps * 1_000_000
         if body.enabled is not None:

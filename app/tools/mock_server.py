@@ -223,6 +223,7 @@ NEXT = {"e2": "e3", "e1": "e2"}  # jf_routes.next_episode
 # ?mt=), the owner's parts answer 404. One friend, "ana" with password "pw" (test values).
 FRIEND = "/friend"
 LINKED = "/friend-ts"  # the same door, from a device whose Tailscale account is linked to Ana's profile
+LIVE_DOOR = "/friend-live"  # the same door, with Ana given Live TV (friends.py LIVE)
 SESSIONS: set[str] = set()
 # The house's profiles at the home door: the owner (no session), "Kid" (no password) and "Gran" (password "pw2").
 PROFILES = [
@@ -232,7 +233,7 @@ PROFILES = [
 ]
 HOME_SESSIONS: dict[str, str] = {}  # token → profile name
 # The owner's friends (friends.py) and their invites: code "good-code-123" joins as Ana; TV code 123456 is showing.
-LIBRARIES = ["Movies", "Stream"]
+LIBRARIES = ["Movies", "Stream", "Live TV"]  # Live TV: picked like a library (friends.py LIVE)
 FRIENDS: dict[str, dict] = {"f1": {"id": "f1", "name": "Ana", "libraries": ["Movies"],
                                    "enabled": True, "mbps": 8, "last_seen": "", "invited": False}}
 INVITES = {"good-code-123": "f1"}
@@ -255,6 +256,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(403, b'{"detail":"Change settings from this Mac or a device on your tailnet"}',
                           "application/json")
                 return True
+        self.live_door = self.path.startswith(LIVE_DOOR + "/")
+        if self.live_door:
+            self.path = FRIEND + self.path[len(LIVE_DOOR):]
         linked = self.path.startswith(LINKED + "/")
         if linked:
             self.path = FRIEND + self.path[len(LINKED):]
@@ -311,7 +315,8 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path.startswith(OWNER_ONLY):
             self.send(404, b"not found", "text/plain")
         elif u.path == "/api/me":
-            self.json({"role": "friend", "name": "Ana", "jellyfin": "https://jellyfin.home.example.com:8920"})
+            self.json({"role": "friend", "name": "Ana", "jellyfin": "https://jellyfin.home.example.com:8920",
+                       "live": self.live_door})
         elif method == "POST" and u.path == "/api/jf/cast":  # the mock's titles are local files: not castable here
             self.send(409, b'{"detail":"This title casts only to a TV that runs Tailscale and the Jellyfin app"}', "application/json")
         elif method == "POST" and u.path == "/api/tv-code":

@@ -194,7 +194,7 @@ def test_the_owner_adds_a_friend_with_the_libraries_picked_and_never_a_private_o
     assert policy["AllowedTags"] == []  # whole libraries, never single titles
     assert not policy["EnableContentDownloading"] and policy["MaxActiveSessions"] == 2
     listing = c.get("/api/friends").json()
-    assert listing["libraries"] == ["Movies", "Stream"]  # Family is never offered, nor Jellyfin's Collections
+    assert listing["libraries"] == ["Movies", "Stream", "Live TV"]  # never Family, nor Jellyfin's Collections
     assert [f["name"] for f in listing["friends"]] == ["amy"]  # not the owner or a house profile
     assert c.post("/api/friends", json={"name": "bo", "libraries": ["Family"]}).status_code == 400
     assert c.post("/api/friends", json={"name": "bo", "libraries": ["Nope"]}).status_code == 400
@@ -242,7 +242,12 @@ def test_an_invite_signs_the_friend_in_once_with_no_password_anyone_sees(setup):
     j = c.post("/api/join", json={"code": code}, headers=FRIEND_DOOR)
     assert j.status_code == 200 and "password" not in j.text
     friend = FRIEND_DOOR | {"Authorization": f"Bearer {j.json()['token']}"}
-    assert c.get("/api/me", headers=friend).json() == {"role": "friend", "name": "amy", "jellyfin": JELLYFIN}
+    assert c.get("/api/me", headers=friend).json() == {
+        "role": "friend",
+        "name": "amy",
+        "jellyfin": JELLYFIN,
+        "live": False,
+    }
     assert c.post("/api/join", json={"code": code}, headers=FRIEND_DOOR).status_code == 404  # used up
     # A new invite ends the one before it, and its Tailscale invite.
     first = parse_qs(urlsplit(c.post(f"/api/friends/{amy['id']}/invite").json()["link"]).query)["code"][0]
@@ -291,6 +296,21 @@ def test_libraries_and_speed_change_and_an_old_titles_only_setting_is_cleared(se
     assert r.json()["libraries"] == ["Stream"] and r.json()["mbps"] == 4
     policy = fake.users[amy["id"]]["Policy"]
     assert policy["AllowedTags"] == [] and policy["BlockedTags"] == ["mimir-hidden"]
+
+
+def test_live_tv_is_picked_like_a_library_and_turns_on_jellyfins_live_tv_for_that_friend(setup):
+    c, fake, _ = setup
+    amy = add(c)
+    assert not fake.users[amy["id"]]["Policy"]["EnableLiveTvAccess"]
+    r = c.patch(f"/api/friends/{amy['id']}", json={"libraries": ["Movies", "Live TV"]})
+    assert r.json()["libraries"] == ["Movies", "Live TV"]
+    policy = fake.users[amy["id"]]["Policy"]
+    assert policy["EnableLiveTvAccess"] and policy["EnabledFolders"] == [FOLDERS["Movies"]]
+    assert not policy["EnableLiveTvManagement"]
+    c.patch(f"/api/friends/{amy['id']}", json={"libraries": ["Movies"]})
+    assert not fake.users[amy["id"]]["Policy"]["EnableLiveTvAccess"]
+    bo = c.post("/api/friends", json={"name": "bo", "libraries": ["Live TV"]}).json()
+    assert bo["libraries"] == ["Live TV"] and fake.users[bo["id"]]["Policy"]["EnableLiveTvAccess"]
 
 
 def test_a_friend_signs_in_their_tv_with_its_quick_connect_code_as_themselves(setup):
