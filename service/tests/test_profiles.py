@@ -168,6 +168,9 @@ def fake(request: httpx.Request) -> httpx.Response:
         words = q["SearchTerm"].lower().split()
         return httpx.Response(200, json={"Items": [ITEMS[i] for i in sorted(seen) if any(
             w in ITEMS[i]["Name"].lower() for w in words)]})  # fmt: skip
+    if p == f"/Videos/{CHANNEL}/main.m3u8":  # like the real one: a live playlist's pieces drop the query asked with
+        text = '#EXTM3U\n#EXT-X-MAP:URI="hls1/main/-1.mp4"\nhls1/main/0.mp4?runtimeTicks=0\nhls1/main/1.mp4\n'
+        return httpx.Response(200, text=text, headers={"Content-Type": "application/vnd.apple.mpegurl"})
     if p.startswith("/Videos/") and p.split("/")[2] in ITEMS:  # like the real one: any signed-in token streams any item
         return httpx.Response(200, content=b"video", headers={"Content-Type": "video/mp4"})
     if p.endswith("/Images/Primary"):
@@ -703,3 +706,19 @@ def test_jellyfin_on_the_friends_port_lets_a_friend_play_live_tv_only_when_given
     assert gate(c, f"/Items/{CHANNEL}/PlaybackInfo", FRIEND_TOKEN) == (200 if given else 403)
     stream = f"/Videos/{CHANNEL}/master.m3u8?MediaSourceId={LIVE_SOURCE}&LiveStreamId=ls1"
     assert gate(c, stream, FRIEND_TOKEN) == (200 if given else 403)
+
+
+def test_a_friends_live_playlist_signs_each_piece_so_the_player_can_fetch_it(app):
+    c, _ = app
+    POLICY[FRIEND]["EnableLiveTvAccess"] = True
+    token = signed_in(c)["Authorization"][7:]
+    r = c.get(f"/jf/Videos/{CHANNEL}/main.m3u8?LiveStreamId=ls1&mt={token}", headers=FRIEND_DOOR)
+    assert r.text.splitlines() == [
+        "#EXTM3U",
+        f'#EXT-X-MAP:URI="hls1/main/-1.mp4?mt={token}"',
+        f"hls1/main/0.mp4?runtimeTicks=0&mt={token}",
+        f"hls1/main/1.mp4?mt={token}",
+    ]
+    piece = c.get(f"/jf/Videos/{CHANNEL}/hls1/main/1.mp4?mt={token}", headers=FRIEND_DOOR)
+    assert piece.status_code == 200
+    assert c.get(f"/jf/Videos/{CHANNEL}/hls1/main/1.mp4", headers=FRIEND_DOOR).status_code == 401
