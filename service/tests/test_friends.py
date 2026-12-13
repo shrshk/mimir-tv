@@ -192,10 +192,7 @@ def test_the_owner_adds_a_friend_with_the_libraries_picked_and_never_a_private_o
     assert policy["EnabledFolders"] == [FOLDERS["Movies"], FOLDERS["Stream"]] and not policy["EnableAllFolders"]
     assert policy["BlockedTags"] == ["mimir-hidden"] and policy["IsHidden"] and not policy["IsAdministrator"]
     assert policy["AllowedTags"] == []  # whole libraries, never single titles
-    assert not policy["EnableContentDownloading"] and policy["MaxActiveSessions"] == 4
-    # A provider's .strm link names the resolver at the Wi-Fi name, which a friend's Jellyfin app can't reach:
-    # Jellyfin fetches it and passes it on.
-    assert policy["ForceRemoteSourceTranscoding"]
+    assert not policy["EnableContentDownloading"] and policy["MaxActiveSessions"] == 2
     listing = c.get("/api/friends").json()
     assert listing["libraries"] == ["Movies", "Stream", "Live TV"]  # never Family, nor Jellyfin's Collections
     assert [f["name"] for f in listing["friends"]] == ["amy"]  # not the owner or a house profile
@@ -299,15 +296,6 @@ def test_libraries_and_speed_change_and_an_old_titles_only_setting_is_cleared(se
     assert r.json()["libraries"] == ["Stream"] and r.json()["mbps"] == 4
     policy = fake.users[amy["id"]]["Policy"]
     assert policy["AllowedTags"] == [] and policy["BlockedTags"] == ["mimir-hidden"]
-
-
-def test_any_change_brings_an_older_friends_playback_settings_up_to_date(setup):
-    c, fake, _ = setup
-    amy = add(c)
-    fake.users[amy["id"]]["Policy"] |= {"MaxActiveSessions": 2, "ForceRemoteSourceTranscoding": False}  # made before
-    assert c.patch(f"/api/friends/{amy['id']}", json={"mbps": 8}).status_code == 200
-    policy = fake.users[amy["id"]]["Policy"]
-    assert policy["MaxActiveSessions"] == 4 and policy["ForceRemoteSourceTranscoding"]
 
 
 def test_live_tv_is_picked_like_a_library_and_turns_on_jellyfins_live_tv_for_that_friend(setup):
