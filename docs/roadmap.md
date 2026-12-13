@@ -32,7 +32,8 @@ Now:
 
 **Friends** (2026-12-09 to 12-12).
 - The owner adds a friend, picks whole libraries for them (never a private one, never Jellyfin's Collections),
-  turns them off, and sends an invite.
+  turns them off, and sends an invite. Live TV is picked the same way, per friend, and plays in mimir tv and in
+  Jellyfin's apps.
 - The invite has three parts: a Tailscale share of the server (made through the Tailscale API, token in the vault),
   the app link, and a one-time join link for the app or a browser.
 - Friends watch in the app or in the friends' web app on their own port. They are signed in by their Tailscale
