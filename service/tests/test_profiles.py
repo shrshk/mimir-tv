@@ -332,6 +332,20 @@ def test_a_friend_plays_a_stream_title_from_the_provider_and_a_film_through_jell
     assert c.get(f"/api/jf/play/{STREAM_FILM}", headers=FRIEND_DOOR).status_code == 401  # no token, no play
 
 
+def test_a_friends_remuxed_piece_passes_though_its_address_names_jellyfins_playlist_id(app):
+    # Jellyfin names a remuxed stream's pieces /Videos/<item>/hls/<playlist id>/<playlist id><n>.mp4; the playlist id
+    # is no item's, and a friend without Live TV was refused every piece (a Stream Live title plays this way).
+    c, _ = app
+    token = signed_in(c)["Authorization"].split()[1]
+    playlist = "5" * 32
+    piece = f"/Videos/{FILM}/hls/{playlist}/{playlist}0.mp4"
+    assert c.get(f"/jf{piece}?mt={token}", headers=FRIEND_DOOR).status_code == 200
+    assert gate(c, piece, FRIEND_TOKEN) == 200  # a Jellyfin app on the friends' port
+    other = f"/Videos/{FAMILY}/hls/{playlist}/{playlist}0.mp4"  # not in their libraries
+    assert c.get(f"/jf{other}?mt={token}", headers=FRIEND_DOOR).status_code == 404
+    assert gate(c, other, FRIEND_TOKEN) == 403
+
+
 def test_posters_need_no_sign_in_but_nothing_else_under_jf_does(app):
     c, _ = app
     assert c.get(f"/jf/Items/{FILM}/Images/Primary", headers=FRIEND_DOOR).status_code == 200

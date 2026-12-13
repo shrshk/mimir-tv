@@ -353,7 +353,8 @@ def router(
 GUID = re.compile(r"[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}")
 # Query keys that name items. Others carry random ids that are no item (a play session, an image tag, a device).
 ITEM_KEYS = {"id", "ids", "parentid", "itemid", "itemids", "mediasourceid", "startitemid", "seriesid", "seasonid"}
-NOT_ITEMS = {"users", "sessions", "devices", "auth"}  # a path segment after these is a user, session... id
+# A path segment after these is a user, session... id; after "hls", a remuxed stream's playlist id (its item is before).
+NOT_ITEMS = {"users", "sessions", "devices", "auth", "hls"}
 
 
 def named_items(path: str, query: list[tuple[str, str]]) -> set[str]:
