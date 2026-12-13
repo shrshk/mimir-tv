@@ -22,6 +22,7 @@ ADMIN_KEY, FRIEND_TOKEN, KID_TOKEN = "secret-key", "friend-jf-token", "kid-jf-to
 OWNER, FRIEND, KID = "u1", "f1", "k1"  # KID: another profile of the house (not hidden, no password)
 FILM, FAMILY, STREAM_FILM, SHOW, EP1 = "a" * 32, "b" * 32, "c" * 32, "d" * 32, "e" * 32
 CHANNEL = "7" * 32  # a Live TV channel: in no library
+LIVE_SOURCE = "6" * 32  # the channel's open stream: its MediaSourceId, which no item has
 PROVIDER_LINK = "https://cdn.provider.example/film.mp4?sig=fresh"
 
 
@@ -124,7 +125,7 @@ def fake(request: httpx.Request) -> httpx.Response:
             return httpx.Response(403)  # like the real one: Live TV needs the account's Live TV switch
         if p == "/LiveTv/Channels":  # each account's own favourites
             return httpx.Response(200, json={"Items": [ITEMS[CHANNEL] | {"UserData": {"IsFavorite": me == OWNER}}]})
-        url = f"/videos/{CHANNEL}/master.m3u8?LiveStreamId=ls1&api_key=whoever"
+        url = f"/videos/{CHANNEL}/master.m3u8?MediaSourceId={LIVE_SOURCE}&LiveStreamId=ls1&api_key=whoever"
         return httpx.Response(200, json={"MediaSources": [{"TranscodingUrl": url}]})
     if p == "/System/Configuration/livetv":  # the tuners: the owner's settings
         if me != OWNER:
@@ -152,6 +153,8 @@ def fake(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"Items": [{"Id": v, "Name": v.title(), "Type": "CollectionFolder"}
                                                    for v in VIEWS[q["userId"]]]})  # fmt: skip
     if p.startswith("/Items/") and p.endswith("/Ancestors"):
+        if p.split("/")[2] not in ITEMS and p.split("/")[2] != SHOW:
+            return httpx.Response(404)  # like the real one: no item has that id (an open live stream's own id)
         # Like the real one: the library is among the ancestors only when asked for a user who has it.
         lib = LIBRARY.get(p.split("/")[2])
         lib = lib if lib in VIEWS.get(q.get("userId"), []) else None
@@ -670,12 +673,13 @@ def test_a_friend_has_live_tv_only_when_the_owner_gave_it(app, given):
     assert c.get("/api/me", headers=h).json()["live"] is given
     channels = c.get("/api/jf/channels", headers=h)
     play = c.get(f"/api/jf/play/{CHANNEL}", headers=h, follow_redirects=False)
-    stream = c.get(f"/jf/Videos/{CHANNEL}/master.m3u8?LiveStreamId=ls1", headers=h)
+    stream = c.get(f"/jf/Videos/{CHANNEL}/master.m3u8?MediaSourceId={LIVE_SOURCE}&LiveStreamId=ls1", headers=h)
     if given:
         assert [x["name"] for x in channels.json()["channels"]] == ["News 24"]
         assert play.status_code == 302
         token = h["Authorization"][7:]
-        assert play.headers["location"] == f"/jf/Videos/{CHANNEL}/master.m3u8?LiveStreamId=ls1&mt={token}"
+        live = f"/jf/Videos/{CHANNEL}/master.m3u8?MediaSourceId={LIVE_SOURCE}&LiveStreamId=ls1&mt={token}"
+        assert play.headers["location"] == live
         assert stream.status_code == 200
     else:
         assert channels.status_code != 200
@@ -697,4 +701,5 @@ def test_jellyfin_on_the_friends_port_lets_a_friend_play_live_tv_only_when_given
     c, _ = app
     POLICY[FRIEND]["EnableLiveTvAccess"] = given
     assert gate(c, f"/Items/{CHANNEL}/PlaybackInfo", FRIEND_TOKEN) == (200 if given else 403)
-    assert gate(c, f"/Videos/{CHANNEL}/master.m3u8?LiveStreamId=ls1", FRIEND_TOKEN) == (200 if given else 403)
+    stream = f"/Videos/{CHANNEL}/master.m3u8?MediaSourceId={LIVE_SOURCE}&LiveStreamId=ls1"
+    assert gate(c, stream, FRIEND_TOKEN) == (200 if given else 403)

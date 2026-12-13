@@ -302,9 +302,14 @@ class Jellyfin:
                 found = (self._call("GET", "/UserViews", {"userId": p.id}) or {}).get("Items", [])
                 live = bool(((self._call("GET", f"/Users/{p.id}") or {}).get("Policy") or {}).get("EnableLiveTvAccess"))
                 rules = self._views[p.id] = (now + 300, {v["Id"] for v in found}, live)
-            libs = self.libraries_of(item_id)
-            # A live channel or programme is in no library: Live TV's own switch (the owner's pick) decides.
-            ok = all(lib in rules[1] for lib, _ in libs) and (bool(libs) or rules[2] or not self._live(item_id))
+            try:
+                libs = self.libraries_of(item_id)
+            except JellyfinError as e:
+                # No item has this id: an open live stream's own (its MediaSourceId), which only Live TV opens.
+                ok = rules[2] and "said 404" in str(e)
+            else:
+                # A live channel or programme is in no library: Live TV's own switch (the owner's pick) decides.
+                ok = all(lib in rules[1] for lib, _ in libs) and (bool(libs) or rules[2] or not self._live(item_id))
         except JellyfinError:
             ok = False
         self._seen[(p.id, item_id)] = (now + 300, ok)
