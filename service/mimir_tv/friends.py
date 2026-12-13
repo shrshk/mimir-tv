@@ -3,7 +3,7 @@ and a friend signing in their TV with a code.
 
 A friend's account is a Jellyfin user that isn't an administrator and blocks the mimir-hidden tag (the mark that
 tells a friend's account from a house profile): what jf-friend.py makes and what this makes, with the same policy
-(hidden from the login screen, no downloads, deletes or management, a bitrate cap, 2 streams at once). What a friend
+(hidden from the login screen, no downloads, deletes or management, a bitrate cap, 4 devices at once). What a friend
 sees is whole libraries, picked per friend: never single titles. To share part of one, make it a library of its own
 in Jellyfin. Nothing here reads or changes any other account, and the private libraries (Settings:
 private_libraries) are never offered or given.
@@ -38,6 +38,9 @@ from mimir_tv.jellyfin import JellyfinError
 
 HIDDEN = "mimir-hidden"
 LIVE = "Live TV"  # picked like a library: Jellyfin's Live TV (its channels and guide), not a folder
+# Set on every friend, and on an older friend at any change. A provider's .strm link names the resolver at the Wi-Fi
+# name, which a friend's Jellyfin app can't reach: Jellyfin fetches remote links and passes them on instead.
+PLAYBACK = {"ForceRemoteSourceTranscoding": True, "MaxActiveSessions": 4}
 NAME = r"^[A-Za-z0-9][A-Za-z0-9 ._@-]{0,39}$"
 INVITE_DAYS = 7
 JOINS, JOIN_WINDOW = 10, 600  # join tries an address may make in the window
@@ -368,8 +371,8 @@ def router(
             "EnableSharedDeviceControl": False,
             "EnableRemoteAccess": True,
             "RemoteClientBitrateLimit": body.mbps * 1_000_000,
-            "MaxActiveSessions": 2,
             "LoginAttemptsBeforeLockout": 5,
+            **PLAYBACK,
         }
         admin("POST", f"/Users/{user['Id']}/Policy", body=policy)
         return next(f for f in listing()["friends"] if f["id"] == user["Id"])
@@ -388,7 +391,7 @@ def router(
             policy["RemoteClientBitrateLimit"] = body.mbps * 1_000_000
         if body.enabled is not None:
             policy["IsDisabled"] = not body.enabled
-        policy |= {
+        policy |= PLAYBACK | {
             "IsAdministrator": False,
             "AllowedTags": [],
             "BlockedTags": sorted({*(policy.get("BlockedTags") or []), HIDDEN}),
