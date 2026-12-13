@@ -12,9 +12,10 @@ Admin routes answer only at the home door and only to the owner (a house profile
 list them, so friends get 404. Turning a friend off or removing them ends their sessions, cast links and invites at
 once.
 
-Invites: the owner sends one message (the app's share sheet) with the Tailscale invite, the app's install link and a
-one-time join link, twice: mimirtv://join?server=…&code=… for the app, and the same at the friends' address
-(https://tv.home.<domain>:8920/join?…) for the web app Caddy serves there, in any browser. The code is random, kept hashed, works once and ends after 7 days
+Invites: the owner sends one message (the app's share sheet) with the Tailscale invite and a one-time join link at the
+friends' address (https://tv.home.<domain>:8920/join?…), for the web app Caddy serves there, in any browser. With an
+app link set, also the app's install link and the same join link for the app (mimirtv://join?server=…&code=…). Then
+optional steps for a TV: the Jellyfin server, Quick Connect, and the friends' /tv page where the code is typed. The code is random, kept hashed, works once and ends after 7 days
 or when a new one is made. POST /api/join at the friend door takes it: a fresh random password goes on the account
 (nobody ever sees it) and the friend's phone gets a session. A friend's TV signs in with a code typed on that phone
 (tvlink.py).
@@ -225,15 +226,17 @@ class Join(BaseModel):
 INVITE_TEXT = """Hi {name}! Here's how to watch with mimir tv.
 
 1. Install Tailscale on your phone and accept this invite: {tailscale}
-2. Install mimir tv: {app}
-   No app, or not on an iPhone? Use mimir tv in your browser instead.
-3. Turn Tailscale on, then open one of these links:
-   In the mimir tv app (or tap "Join with an invite" there and paste this whole message): {join}
-   In a browser (phone, tablet or computer): {web}
+2. Turn Tailscale on.
+3. Open this link: {web}
+{app}
+The link works once and ends in {days} days.{tv}"""
+APP_LINE = "On an iPhone, use the mimir tv app instead: install it ({app}), then open {join}\n"
+TV_LINES = """
 
-The link works once and ends in {days} days. To sign in your TV's Jellyfin app, choose Quick Connect there and type
-its code in mimir tv (Settings > Sign in a TV).{jellyfin}"""
-JELLYFIN_LINE = "\nIn any Jellyfin app (phone, TV or computer), with Tailscale on, the server is {address}"
+On a TV (optional):
+1. Install Tailscale and Jellyfin on the TV, and sign in to Tailscale with the same account.
+2. In Jellyfin, type the server {jellyfin}, then choose Quick Connect.
+3. On your phone, open {tv} and type the code the TV shows."""
 
 
 def router(
@@ -432,11 +435,10 @@ def router(
         text = INVITE_TEXT.format(
             name=u["Name"],
             tailscale=made[1] if made else "I'll send it separately.",
-            app=app_link() or "I'll send it separately.",
-            join=join,
             web=web,
+            app=APP_LINE.format(app=app_link(), join=join) if app_link() else "",
             days=invites.days(),
-            jellyfin=JELLYFIN_LINE.format(address=jellyfin_address()) if jellyfin_address() else "",
+            tv=TV_LINES.format(jellyfin=jellyfin_address(), tv=f"{address()}/tv") if jellyfin_address() else "",
         )
         return {"text": text, "link": join, "web": web, "tailscale": made[1] if made else ""}
 

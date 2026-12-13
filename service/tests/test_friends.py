@@ -130,6 +130,9 @@ class FakeTailscale:
         return httpx.Response(404)
 
 
+APP = {"link": "https://testflight.example/join/x"}  # Settings: app_link
+
+
 @pytest.fixture
 def setup(tmp_path):
     fake, ts = FakeJellyfin(), FakeTailscale()
@@ -145,7 +148,7 @@ def setup(tmp_path):
         Invites(db),
         lambda: {"Family"},
         address=lambda: ADDRESS,
-        app_link=lambda: "https://testflight.example/join/x",
+        app_link=lambda: APP["link"],
         jellyfin_address=lambda: JELLYFIN,
         tailscale=tailscale,
         links=links,
@@ -231,7 +234,9 @@ def test_an_invite_signs_the_friend_in_once_with_no_password_anyone_sees(setup):
     r = c.post(f"/api/friends/{amy['id']}/invite").json()
     assert r["tailscale"] == "https://login.example/inv1" and r["tailscale"] in r["text"]
     assert "https://testflight.example/join/x" in r["text"] and r["link"] in r["text"]
-    assert f"In any Jellyfin app (phone, TV or computer), with Tailscale on, the server is {JELLYFIN}" in r["text"]
+    # A TV in a few steps, the code typed at one link (the page with the code box), no hunting through Settings.
+    assert f"In Jellyfin, type the server {JELLYFIN}, then choose Quick Connect." in r["text"]
+    assert f"On your phone, open {ADDRESS}/tv and type the code the TV shows." in r["text"]
     assert r["link"].startswith("mimirtv://join?server=https%3A%2F%2Ftv.home.example.com%3A8920&code=")
     assert c.get("/api/friends").json()["friends"][0]["invited"] is True
     code = parse_qs(urlsplit(r["link"]).query)["code"][0]
@@ -254,6 +259,15 @@ def test_an_invite_signs_the_friend_in_once_with_no_password_anyone_sees(setup):
     c.post(f"/api/friends/{amy['id']}/invite")
     assert c.post("/api/join", json={"code": first}, headers=FRIEND_DOOR).status_code == 404
     assert ts.revoked == ["2"]
+
+
+def test_an_invite_without_the_app_has_one_link_to_open(setup, monkeypatch):
+    c, _, _ = setup
+    monkeypatch.setitem(APP, "link", "")  # no TestFlight link yet: only the browser link, no "sent separately"
+    r = c.post(f"/api/friends/{add(c)['id']}/invite").json()
+    steps = r["text"].split("On a TV")[0]
+    assert f"3. Open this link: {r['web']}" in steps
+    assert "mimirtv://" not in r["text"] and "separately" not in r["text"] and steps.count("https://") == 2
 
 
 def test_wrong_codes_are_limited_per_address(setup):

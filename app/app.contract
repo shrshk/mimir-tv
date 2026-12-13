@@ -16,6 +16,8 @@ routes nav
     friends "/friends"
     friend "/friend/:id"
     join "/join"
+    // A friend's TV: the box for the Quick Connect code its Jellyfin app shows (the invite links here).
+    tvSignIn "/tv"
     alerts "/alerts"
     doodle "/doodle"
     // A stream source's folder (a section, a show, a season), and one of its videos playing. :show is the show an
@@ -359,7 +361,7 @@ fn cardHref(tab: string, c: Card): string = c.live ? playerHref(tab, c.id) : c.t
 // An invite link's server; the browser link has none (its page is on the friends' address already): this app's.
 fn joinServer(server: string, base: string): string = server != "" ? server : base
 
-fn heading(name: string): string = name == "home" ? "mimir tv" : name == "search" ? "Search" : name == "mylist" ? "My list" : name == "live" ? "Live TV" : name == "alerts" ? "Alerts" : name == "friends" ? "Friends" : name == "join" ? "Join" : ""
+fn heading(name: string): string = name == "home" ? "mimir tv" : name == "search" ? "Search" : name == "mylist" ? "My list" : name == "live" ? "Live TV" : name == "alerts" ? "Alerts" : name == "friends" ? "Friends" : name == "join" ? "Join" : name == "tvSignIn" ? "Sign in a TV" : ""
 // One line about a friend under their name: off, their libraries, an invite waiting.
 fn friendLine(f: Friend): string = [f.enabled ? "" : "Off", f.libraries.length > 0 ? f.libraries.join(", ") : "No libraries", f.invited ? "invite sent" : ""].filter(x => x != "").join(" · ")
 
@@ -378,6 +380,7 @@ component App
   // Sign-in at the friends' address; the session itself stays in the data module (Keychain), never in state.
   state signName = ""
   state signPassword = ""
+  state passwordForm = false
   // The house profile asking for its password in Settings ("": none).
   state pickName = ""
   // Friends (the owner's): the add form, the friend a Remove waits to be tapped again for, the last password made.
@@ -941,9 +944,12 @@ component App
         if r.ok
           server = r.server
           joinText = ""
-          nav = back(nav)
+          if top(nav).name == "join"
+            nav = back(nav)
       case none
         joinText = joinText
+  action openPassword
+    passwordForm = true
   action editTvCode(v: string)
     tvCode = v
   action signInTv
@@ -1857,6 +1863,21 @@ component App
                         section
                           row
                             text joinError color="-exact-system-red" font="-exact-footnote" testId="join-error"
+                  else if e.name == "tvSignIn"
+                    list id=`content-${e.id}` appearance="auto" listStyle="inset-grouped" flex=1 min-height=0 testId="tv-page"
+                      section
+                        header
+                          text "The code your TV shows"
+                        row
+                          input value=tvCode input=editTvCode submit=signInTv placeholder="6-digit code" inputmode="numeric"
+                            aria-label="The code your TV shows" testId="tv-page-code" flex=1 min-width=0
+                          button press=signInTv testId="tv-page-go" disabled=(tvCode.trim().length != 6 or pending(tvSigned))
+                            text "Sign In"
+                        if tvNoteText != ""
+                          row
+                            text tvNoteText testId="tv-page-note"
+                        footer
+                          text (me.jellyfin != "" ? `In Jellyfin on your TV, type the server ${me.jellyfin}, choose Quick Connect, and type the code it shows here.` : "In Jellyfin on your TV, choose Quick Connect, and type the code it shows here.") testId="tv-page-help"
                   else if e.name == "alerts"
                     if alerts.length == 0
                       EmptyState(symbol="symbol:checkmark", title="All Good", message="Nothing on the server needs you.")
@@ -2125,7 +2146,8 @@ component App
             button press=toggleNav buttonStyle="plain" testId="nav-hide" aria-label="Hide the menu"
               image "symbol:menu"
               text "Hide menu"
-      // The friends' address with no session: their Jellyfin name and password, over everything else.
+      // The friends' address with no session, over everything else: their invite first (friends never get a password);
+      // a name and password only when asked for (one the owner made for a Jellyfin app), and always on a TV's remote.
       if signingIn and top(nav).name != "settings" and top(nav).name != "join"
         column position="absolute" inset=0 background-color="-exact-background" testId="signin"
           list appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
@@ -2137,27 +2159,48 @@ component App
                   text pairCode.code font="-exact-large-title" testId="pair-code"
                 footer
                   text "On your phone, open mimir tv › Settings › Sign in a TV, and type this code."
+            if not tv
+              section
+                header
+                  text "Join mimir tv" role="heading" aria-level=1 font="-exact-title2"
+                row
+                  input value=joinText input=editJoin submit=joinPasted placeholder="Paste your invite"
+                    autocapitalize="none" autocorrect="off" spellcheck=false aria-label="Invite" testId="sign-invite-text"
+                    flex=1 min-width=0
+                row
+                  button press=joinPasted testId="sign-invite-go" disabled=(joinText.trim() == "" or pending(joined))
+                    text (pending(joined) ? "Joining…" : "Join")
+                if joinError != ""
+                  row
+                    text joinError color="-exact-system-red" font="-exact-footnote" testId="sign-invite-error"
+                footer
+                  text "Open the link in your invite on this device, or paste the whole invite here. Turn on Tailscale first."
+            if tv or passwordForm
+              section
+                header
+                  text "Sign in to mimir tv" role="heading" aria-level=1 font="-exact-title2"
+                row
+                  input value=signName input=editSignName submit=signIn placeholder="Name" autocomplete="username"
+                    autocapitalize="none" autocorrect="off" spellcheck=false aria-label="Name" testId="sign-name"
+                    flex=1 min-width=0
+                row
+                  input type="password" value=signPassword input=editSignPassword submit=signIn placeholder="Password"
+                    autocomplete="current-password" aria-label="Password" testId="sign-password" flex=1 min-width=0
+                footer
+                  text "Only with a password you were given. An invite needs none."
+              section
+                button press=signIn testId="sign-in"
+                  disabled=(signName.trim() == "" or signPassword == "" or pending(signedIn))
+                  text (pending(signedIn) ? "Signing In…" : "Sign In")
+                if signError != ""
+                  text signError color="-exact-system-red" font="-exact-footnote" testId="sign-error"
             section
-              header
-                text "Sign in to mimir tv" role="heading" aria-level=1 font="-exact-title2"
-              row
-                input value=signName input=editSignName submit=signIn placeholder="Name" autocomplete="username"
-                  autocapitalize="none" autocorrect="off" spellcheck=false aria-label="Name" testId="sign-name"
-                  flex=1 min-width=0
-              row
-                input type="password" value=signPassword input=editSignPassword submit=signIn placeholder="Password"
-                  autocomplete="current-password" aria-label="Password" testId="sign-password" flex=1 min-width=0
-              footer
-                text "Got an invite? You don't need a password: tap Join with an Invite below."
-            section
-              button press=signIn testId="sign-in"
-                disabled=(signName.trim() == "" or signPassword == "" or pending(signedIn))
-                text (pending(signedIn) ? "Signing In…" : "Sign In")
-              if signError != ""
-                text signError color="-exact-system-red" font="-exact-footnote" testId="sign-error"
-            section
-              button press=openJoin testId="sign-join"
-                text "Join with an Invite"
+              if tv
+                button press=openJoin testId="sign-join"
+                  text "Join with an Invite"
+              else if not passwordForm
+                button press=openPassword testId="sign-password-open"
+                  text "Sign in with a password"
               button press=openSettings testId="sign-settings"
                 text `Server: ${base}`
 

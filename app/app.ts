@@ -270,7 +270,8 @@ const sources: Sources = {
   // server address comes from the invite; https only (plain http only on this device, for the test server).
   joinWith: async ([text], store) => {
     const code = /code=([A-Za-z0-9_-]{10,100})/.exec(text)?.[1];
-    const raw = /server=([^&\s]+)/.exec(text)?.[1];
+    // The app link names the server; the browser link (https://<friends' address>/join?code=…) is at it.
+    const raw = /server=([^&\s]+)/.exec(text)?.[1] ?? /(https?:\/\/[^\s?#]+?)\/join\?code=/.exec(text)?.[1];
     const server = raw ? decodeURIComponent(raw).replace(/\/+$/, '') : '';
     const safe = /^https:\/\/[^/\s]+/.test(server) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(server);
     if (!code || !safe) return { ok: false, error: "That isn't an invite. Paste the whole message you got.", server: '' };

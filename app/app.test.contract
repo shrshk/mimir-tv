@@ -628,6 +628,7 @@ test "the friends' address asks to sign in; a wrong password says so; the right 
   clock data
   expect tree has "signin"
   expect state me.role == "signin"
+  tap "sign-password-open"
   type "sign-name" "ana"
   type "sign-password" "nope"
   tap "sign-in"
@@ -655,6 +656,7 @@ test "a friend's play link carries their session; sign out asks for the password
   type "server" "http://127.0.0.1:8790/friend"
   tap "save"
   clock data
+  tap "sign-password-open"
   type "sign-name" "ana"
   type "sign-password" "pw"
   tap "sign-in"
@@ -682,6 +684,7 @@ test "a friend's play on TV lists only their own TV"
   type "server" "http://127.0.0.1:8790/friend"
   tap "save"
   clock data
+  tap "sign-password-open"
   type "sign-name" "ana"
   type "sign-password" "pw"
   tap "sign-in"
@@ -761,6 +764,7 @@ test "the owner's settings open the admin page and the guide; a friend's don't o
   type "server" "http://127.0.0.1:8790/friend"
   tap "save"
   clock data
+  tap "sign-password-open"
   type "sign-name" "ana"
   type "sign-password" "pw"
   tap "sign-in"
@@ -852,6 +856,7 @@ test "a friend given Live TV has its tab and its channels"
   type "server" "http://127.0.0.1:8790/friend-live"
   tap "save"
   clock data
+  tap "sign-password-open"
   type "sign-name" "ana"
   type "sign-password" "pw"
   tap "sign-in"
@@ -882,6 +887,26 @@ test "a friend's invite link joins them, and they sign in their TV with its code
   tap "tv-code-go"
   clock data
   expect text "tv-code-note" == "Your TV is signed in."
+
+test "the friends' address leads with the invite: the whole message pasted there joins, its browser link naming the server"
+  tap "settings"
+  clock settle
+  type "server" "http://127.0.0.1:8790/friend"
+  tap "save"
+  clock data
+  expect tree has "signin"
+  expect tree missing "sign-name"
+  type "sign-invite-text" "Hi Ana! 3. Open this link: http://127.0.0.1:8790/friend/join?code=good-code-123 The link works once."
+  tap "sign-invite-go"
+  clock data
+  expect state me.role == "friend"
+  expect tree missing "signin"
+
+test "the invite's TV link opens straight to the box for the code the TV shows"
+  at "/tv"
+  clock data
+  expect tree has "tv-page-code"
+  expect text "tv-page-help" == "In Jellyfin on your TV, choose Quick Connect, and type the code it shows here."
 
 test "the browser link (code only, its page already on the friends' address) joins at this app's own server"
   at "/join?code=good-code-123"
@@ -1098,7 +1123,7 @@ test "a friend's device on Tailscale signs in by its account with no password; e
   clock data
   clock data
   expect state me.role == "signin"
-  expect tree has "sign-name"
+  expect tree has "sign-invite-text"
   tap "sign-settings"
   clock settle
   type "server" "http://127.0.0.1:8790/friend-ts"
