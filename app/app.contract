@@ -1610,10 +1610,21 @@ component App
                             scroll overflow-x="scroll" overflow-y="hidden" scrollbar-width="none" min-width=0
                               margin="0 -48px" testId="tv-seasons"
                               row gap=12 padding="4px 48px"
+                                // The picked season filled white: the system's "filled" drew it with no edge on the TV and
+                                // "bordered" with one, so the season not picked looked picked; AccentColor is black there (2026-12-16).
                                 for se in series.seasons key=`${se.n}`
+                                  // exact-accept lower-colour-one-scheme
                                   button press=pickSeason(series.id, se.n) testId=`season-${se.n}` flex-shrink=0
-                                    buttonStyle=(se.n == shownSeason ? "filled" : "bordered")
-                                    text se.name
+                                    aria-pressed=(se.n == shownSeason) appearance="none" height=56 padding="0 28px"
+                                    border-radius=28 border-width=2 border-style="solid"
+                                    border-color=(se.n == shownSeason ? "#ffffff" : "-exact-separator")
+                                    background-color=(se.n == shownSeason ? "#ffffff" : "transparent")
+                                    :focus-visible
+                                      scale=1.06
+                                      box-shadow="0 0 0 4px #ffffff"
+                                    // exact-accept lower-colour-one-scheme
+                                    text se.name font="-exact-title3" font-weight=600
+                                      color=(se.n == shownSeason ? "#000000" : "-exact-label")
                           scroll overflow-x="scroll" overflow-y="hidden" scrollbar-width="none" min-width=0
                             margin="0 -48px" testId="tv-episodes"
                             row gap=24 align-items="flex-start" padding="4px 48px 8px"
@@ -1635,7 +1646,7 @@ component App
                                             background-color="#000000" testId=`ep-art-${ep.id}`
                                             image series.thumb alt="" width="100%" height="100%" object-fit="cover" opacity=0.45
                                             // exact-accept lower-colour-one-scheme
-                                            text `E${ep.n}` position="absolute" left=14 bottom=8 font="-exact-large-title"
+                                            text `S${ep.season} E${ep.n}` position="absolute" left=14 bottom=8 font="-exact-large-title"
                                               color="#ffffff"
                                         if ep.progress > 0 and not ep.played
                                           row height=4 border-radius=2 background-color="-exact-tertiary-fill"
