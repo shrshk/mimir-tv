@@ -436,6 +436,43 @@ def test_opensubtitles_with_a_login_signs_in_once_and_downloads_as_the_account()
     assert os.remaining == 19
 
 
+def test_an_expired_token_signs_in_again_and_the_download_goes_on():
+    # The client is kept while Settings is unchanged, for days; the site's token lasts 24 hours (2026-12-19:
+    # every search after the first day said the login was wrong).
+    logins, sent = [], []
+
+    def site(r: httpx.Request) -> httpx.Response:
+        if r.url.path == "/api/v1/subtitles":
+            return httpx.Response(200, json={"data": [result(1)]})
+        if r.url.path == "/api/v1/login":
+            logins.append(1)
+            return httpx.Response(200, json={"token": f"t{len(logins)}"})
+        if r.url.path == "/api/v1/download":
+            sent.append(r.headers.get("authorization", ""))
+            if r.headers.get("authorization") == "Bearer t1":
+                return httpx.Response(401)
+            return httpx.Response(200, json={"link": "https://dl.example/a.srt", "remaining": 18})
+        return httpx.Response(200, content=b"subs")
+
+    os = S.OpenSubtitles("k", "house", "pw", transport=httpx.MockTransport(site))
+    os.login()  # the first day's login
+    assert list(os.candidates(EPISODE)) == ["subs"]
+    assert sent == ["Bearer t1", "Bearer t2"] and len(logins) == 2
+
+
+def test_a_login_refused_after_a_fresh_sign_in_still_says_so():
+    def site(r: httpx.Request) -> httpx.Response:
+        if r.url.path == "/api/v1/subtitles":
+            return httpx.Response(200, json={"data": [result(1)]})
+        if r.url.path == "/api/v1/login":
+            return httpx.Response(200, json={"token": "t"})
+        return httpx.Response(401)
+
+    os = S.OpenSubtitles("k", "house", "pw", transport=httpx.MockTransport(site))
+    with pytest.raises(S.Plain, match="username or password"):
+        list(os.candidates(EPISODE))
+
+
 def test_a_login_that_meets_the_one_a_second_limit_waits_and_tries_once_more(monkeypatch):
     monkeypatch.setattr(S.time, "sleep", lambda s: None)
     tries = []

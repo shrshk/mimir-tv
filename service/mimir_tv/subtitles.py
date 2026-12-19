@@ -184,7 +184,7 @@ def ranked(found: list[dict], name: str = "") -> list[int]:
 
 class OpenSubtitles:
     """opensubtitles.com's API, with the house's API key. A key alone gets 5 downloads a day; with the account's
-    username and password (a login, made once and kept for the day) it gets the account's own (20 when free)."""
+    username and password (a login, made again when its 24-hour token runs out) it gets the account's own (20 when free)."""
 
     def __init__(self, key: str, username: str = "", password: str = "", transport: httpx.BaseTransport | None = None):
         headers = {"Api-Key": key, "User-Agent": OPENSUBTITLES_AGENT, "Accept": "application/json"}
@@ -225,6 +225,11 @@ class OpenSubtitles:
         except httpx.HTTPError as e:
             raise Plain(DOWN) from e
 
+    def download(self, file_id: int) -> httpx.Response:
+        self.login()
+        auth = {"Authorization": f"Bearer {self.token}"} if self.token else {}
+        return self.http.post("/download", json={"file_id": file_id}, headers=auth)
+
     def candidates(self, query: dict[str, str], name: str = "") -> Iterator[str]:
         """English subtitles for query (an IMDb or TMDB id, the show's with season_number and episode_number, or a
         name), best first, downloaded only as they are asked for: each download counts against the day's limit.
@@ -233,9 +238,11 @@ class OpenSubtitles:
             # The API answers a redirect unless the query's names are in order.
             r = self._get("/subtitles", sorted({**query, "languages": "en"}.items()))
             for file_id in ranked(r.json().get("data") or [], name)[:CANDIDATES]:
-                self.login()
-                auth = {"Authorization": f"Bearer {self.token}"} if self.token else {}
-                d = self.http.post("/download", json={"file_id": file_id}, headers=auth)
+                d = self.download(file_id)
+                if d.status_code == 401 and self.token:
+                    # The token lasts 24 hours and this client is kept for days: sign in again once.
+                    self.token = ""
+                    d = self.download(file_id)
                 if d.status_code in (406, 429):
                     try:
                         answer = d.json()
