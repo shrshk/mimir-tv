@@ -19,9 +19,8 @@ from adb_shell.exceptions import AdbConnectionError, AdbTimeoutError, DeviceAuth
 
 
 JELLYFIN_APP = "org.jellyfin.androidtv"
-# The mimir tv app on the TV: app 1 (android/), which shows the app's web build (app/) and draws the phone's doodles
-# over other apps. The TVs are 32-bit ARM, which the Exact Android build (com.shrshk.mimirtv) doesn't support.
-MIMIR_TV_APP = "dev.mimirflix.tv"
+# The mimir tv app on the TV (android/): at home it draws the phone's doodles and photos over other apps; Wholphin
+# plays. The TVs are 32-bit ARM, which the Exact Android build (com.shrshk.mimirtv) doesn't support.
 OVERLAY_APP = "dev.mimirflix.tv"
 WHOLPHIN = "com.github.damontecres.wholphin"  # a Jellyfin TV app; used instead of Jellyfin's own when installed
 
@@ -125,16 +124,6 @@ class Tv:
             f" then {launch(WHOLPHIN)}; else {launch(JELLYFIN_APP)}; fi; echo opened; fi"
         )
         return "front" not in out
-
-    def open_mimir_tv(self) -> bool:
-        """Brings the mimir tv app to the front, waking the TV (it then listens for Play on TV, tvlink.py). False when
-        it isn't installed on this TV."""
-        out = self.shell(
-            f"if pm path {MIMIR_TV_APP} >/dev/null 2>&1; then input keyevent KEYCODE_WAKEUP;"
-            # am start, not monkey: a Fire TV's monkey refuses to run ("no physical keys") and opens nothing.
-            f" am start -n {MIMIR_TV_APP}/.MainActivity >/dev/null 2>&1; echo opened; else echo none; fi"
-        )
-        return "opened" in out
 
     def play_in_wholphin(self, item_id: str, position_ms: int = 0) -> bool:
         """Plays a Jellyfin item in Wholphin through its playback intent (Wholphin ignores Jellyfin's remote play

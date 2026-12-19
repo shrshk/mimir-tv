@@ -517,7 +517,6 @@ def main() -> None:
             direct=lambda link: provider_link(link, port),
             why=lambda link: why_not_playing(link, port),
             tv_apps=tv_apps,
-            open_mimir=lambda host: tvs.get(host).open_mimir_tv(),
             friend_base=lambda: settings.load(config)["friends_address"],
             cast_hours=lambda: settings.load(config)["cast_hours"],
             finder=finder,

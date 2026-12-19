@@ -48,7 +48,6 @@ PASS_HEADERS = ("content-type", "content-length", "content-range", "accept-range
 # A Chromecast plays what /cast/ serves for a few hours after the phone starts it (the receiver is a page from Google,
 # so it needs CORS); it plays MP4 with H.264 and AAC/MP3 as it is, anything else through Jellyfin's HLS in .ts.
 CAST_HOURS = 6
-OPEN_WAIT = 35  # seconds the mimir tv app has to start listening after it is opened over ADB (a Fire TV stick: ~25)
 ACK_WAIT = 5  # seconds a listening mimir tv app has to acknowledge a play before its link counts as dead
 CAST_AUDIO = {"aac", "mp3"}
 CAST_CORS = {
@@ -427,7 +426,6 @@ def router(
     direct: Callable[[str], str | None] = lambda link: None,
     why: Callable[[str], str] = lambda link: "",
     tv_apps: TvLink | None = None,
-    open_mimir: Callable[[str], bool] | None = None,
     friend_base: Callable[[], str] = lambda: "",
     finder: Finder | None = None,
     cast_hours: Callable[[], float] = lambda: CAST_HOURS,
@@ -438,8 +436,7 @@ def router(
     runtime: a movie's minutes by its TMDB id, for a page Jellyfin has none for (a .strm title it has not played).
     direct: a .strm file's resolver link → the provider's freshly signed link (None when it has none), so a friend's
     player streams a provider's title from the provider itself, not through the home upload. tv_apps: the
-    mimir tv apps listening on TVs (tvlink.py), where Play on TV goes first; open_mimir(TV address): opens the app on
-    a TV in Settings over ADB (False: not installed there). friend_base: the friends' address, where a friend's
+    mimir tv apps listening on friends' TVs (tvlink.py), where a friend's Play on TV goes first. friend_base: the friends' address, where a friend's
     Chromecast on Tailscale fetches what they cast. finder: CC's "Find English
     subtitles" (subtitles.py), at the home door only. why: a .strm file's resolver link → why it doesn't play now,
     in words a person can act on ("" when it plays)."""
@@ -1106,38 +1103,23 @@ def router(
 
     @api.post("/api/jf/tv")
     def on_tv(p: Play):
-        """Starts it in the Jellyfin TV app."""
+        """At home: Wholphin on the TV (Jellyfin's own TV app without it). A friend: the mimir tv app on their TV if
+        it listens, else the Jellyfin app of that name. The house's TVs play in Wholphin, not the mimir tv app
+        (2026-12-19: Wholphin does everything on the TV; the TV app is kept for the doodle and photo overlay)."""
         mine(p.id)
         item = guard(jf.item, p.id)
         if item.get("Type") not in PLAYABLE:
             raise HTTPException(400, "not a video")
-        play = {"kind": "play", "id": p.id}
-        if tv_apps:  # the mimir tv app on that TV
-            sent = time.monotonic()
-            if name := tv_apps.send(account(), p.tv, play):
-                if tv_apps.wait_ack(account(), p.id, sent, ACK_WAIT):
-                    return {"playing": item.get("Name")}
-                tv_apps.drop(account(), name)  # a link the TV left behind (asleep, or its app closed): open it again
-        if friend():  # a friend: the Jellyfin app on their own TV, by its name; never a home TV, never over ADB
+        if friend():  # never a home TV, never over ADB
+            if tv_apps:
+                sent = time.monotonic()
+                if name := tv_apps.send(account(), p.tv, {"kind": "play", "id": p.id}):
+                    if tv_apps.wait_ack(account(), p.id, sent, ACK_WAIT):
+                        return {"playing": item.get("Name")}
+                    tv_apps.drop(account(), name)  # a link the TV left behind (asleep, or its app closed)
             guard(lambda: jf.play_on_tv(p.id, device=p.tv))
             return {"playing": item.get("Name")}
         host = which_tv(tvs, p.tv)
-        target = host or (tvs.host() if tvs else "")  # "" names the first TV in Settings
-        if tv_apps and open_mimir and target:
-            # A TV in Settings whose mimir tv app isn't open: open it, wait for it to listen, then play there.
-            name = p.tv or (tvs.names()[0] if tvs and tvs.names() else "")
-            try:
-                opened = open_mimir(target)
-            except TvError:
-                opened = False
-            sent = time.monotonic()
-            if (
-                opened
-                and tv_apps.wait("", name, OPEN_WAIT)
-                and tv_apps.send("", name, play)
-                and tv_apps.wait_ack("", p.id, sent, ACK_WAIT)
-            ):
-                return {"playing": item.get("Name")}
         guard(lambda: jf.play_on_tv(p.id, aimed(open_app, host), play_app=aimed(play_app, host), host=host))
         return {"playing": item.get("Name")}
 

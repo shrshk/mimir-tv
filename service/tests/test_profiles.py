@@ -8,7 +8,6 @@ import pytest
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
-from mimir_tv import jf_routes
 from mimir_tv.app import create_app
 from mimir_tv.jellyfin import Jellyfin
 from mimir_tv.jf_routes import router
@@ -197,8 +196,6 @@ def app(tmp_path):
     dates = ListDates(tmp_path / "m.db")
     TV_APPS[0] = TvLink()
     NEW_PASSWORDS.clear()
-    OPENED.clear()
-    OPEN_MIMIR[0] = lambda host: False
     routes = router(
         jf,
         None,
@@ -208,7 +205,6 @@ def app(tmp_path):
         friend_base=lambda: FRIENDS_ADDRESS,
         tvs=Tvs(lambda: [{"name": "Living room TV", "host": "192.0.2.10", "kind": "android"}], tmp_path / "adbkey"),
         tv_apps=TV_APPS[0],
-        open_mimir=lambda host: OPENED.append(host) or OPEN_MIMIR[0](host),
         hidden=lambda: {"Stream"},  # a provider's library: the owner browses it on the provider's own pages
         fetch=lambda url: '#EXTINF:-1 group-title="English · News",News 24\nhttp://tuner.example/1\n',
     )
@@ -236,8 +232,6 @@ FRIEND_DOOR = {"X-Mimir-Door": "friend"}
 OWNER_TS, FRIEND_TS, OTHER_TS = "100.64.0.1", "100.101.0.7", "100.102.0.9"  # the owner's phone, a friend's, another's
 FRIENDS_ADDRESS = "https://tv.home.example.com:8920"
 TV_APPS: list = [None]  # the mimir tv apps listening on TVs (tvlink.py)
-OPENED: list[str] = []  # TVs mimir-tv opened the mimir tv app on over ADB
-OPEN_MIMIR: list = [None]  # what opening it does in a test
 
 
 def signed_in(c) -> dict:
@@ -523,43 +517,14 @@ class TvApp:
         return self.got
 
 
-def test_play_on_tv_plays_in_the_mimir_tv_app_listening_on_that_tv(app):
+def test_play_on_tv_at_home_plays_in_the_tvs_jellyfin_app_even_with_the_mimir_tv_app_listening(app):
+    # Wholphin (here the Jellyfin app's session) plays at home; the mimir tv app only draws doodles (2026-12-19).
     c, _ = app
     tv = TvApp(c, "Living room TV")
-    assert "Living room TV" in c.get("/api/connectors").json()["tvs"]
     r = c.post("/api/jf/tv", json={"id": FILM, "tv": "Living room TV"})
     assert r.status_code == 200, r.text
-    assert tv.wait() == [{"kind": "play", "id": FILM}]
-    assert PLAY_COMMANDS == [] and OPENED == []  # no Jellyfin client, no ADB
-
-
-def test_a_tv_whose_app_isnt_open_gets_it_opened_then_the_play(app):
-    c, _ = app
-    started: list[TvApp] = []
-    OPEN_MIMIR[0] = lambda host: started.append(TvApp(c, "Living room TV")) or True  # the app opens and links
-    r = c.post("/api/jf/tv", json={"id": FILM})  # no name: the first TV in Settings
-    assert r.status_code == 200, r.text
-    assert OPENED == ["192.0.2.10"] and started[0].wait() == [{"kind": "play", "id": FILM}]
-    assert PLAY_COMMANDS == []
-
-
-def test_a_link_the_tv_left_behind_is_dropped_and_the_app_opened_again(app, monkeypatch):
-    c, _ = app
-    monkeypatch.setattr(jf_routes, "ACK_WAIT", 0.5)
-    TvApp(c, "Living room TV", acks=False)  # asleep, or its app closed by an install: the link still takes plays
-    started: list[TvApp] = []
-    OPEN_MIMIR[0] = lambda host: started.append(TvApp(c, "Living room TV")) or True
-    r = c.post("/api/jf/tv", json={"id": FILM, "tv": "Living room TV"})
-    assert r.status_code == 200, r.text
-    assert OPENED == ["192.0.2.10"] and started[0].wait() == [{"kind": "play", "id": FILM}]
-    assert PLAY_COMMANDS == []
-
-
-def test_without_the_mimir_tv_app_on_the_tv_the_jellyfin_app_still_plays(app):
-    c, _ = app
-    c.post("/api/jf/tv", json={"id": FILM, "tv": "Living room TV"})
-    assert OPENED == ["192.0.2.10"]  # tried first; not installed there
-    assert [cmd[2] for cmd in PLAY_COMMANDS] == [FILM]  # then the Jellyfin TV app, as before
+    assert [cmd[2] for cmd in PLAY_COMMANDS] == [FILM]
+    assert tv.got == []
 
 
 def test_a_friends_tv_signs_in_with_a_code_typed_on_their_phone_and_only_they_reach_it(app):
