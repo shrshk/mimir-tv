@@ -15,7 +15,6 @@ from mimir_tv.friends import settings_router as tailscale_settings_router
 from mimir_tv.jellyfin import Jellyfin
 from mimir_tv.profiles import Sessions, TailnetLinks
 from mimir_tv.tailnet import Caller
-from mimir_tv.tvlink import TvLink
 from mimir_tv.vault import Vault
 from mimir_tv.wizard import allowed
 
@@ -161,7 +160,6 @@ def setup(tmp_path):
         tailscale_settings_router(tailscale, lambda: None),
         sessions=sessions,
         private=lambda: {"Family"},
-        tv_apps=TvLink(),
         links=links,
         who=TAILNET.get,
         friends_jellyfin=lambda: JELLYFIN,

@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
-# Build app 1 (the mimir tv web app in a WebView, and the overlay for the phone's doodles and photos) without Gradle:
+# Build the TV app (the overlay for the phone's doodles and photos; no screen of its own) without Gradle:
 # aapt2 -> javac -> d8 -> zipalign -> apksigner. Needs JDK 17 and the Android command-line tools (build-tools 34,
 # platform 34).
-#   ./build.sh                                          one app for any house: it asks for the address on first launch
-#   MIMIR_TV_URL=https://lan.home.example.com ./build.sh   the same, starting at that address (no typing)
-#   MIMIR_TV_APP_URL=https://lan.home.example.com:8733     where the TV screen opens the mimir tv web app (Caddy)
+#   MIMIR_TV_URL=https://lan.home.example.com ./build.sh   mimir-tv's address, built in (the overlay has no screen to type
+#                                                          it on; a TV that saved one from an older build keeps it)
 # Output: out/mimir-tv.apk. Install: see the README (Downloader on the TV, or adb install -r).
 set -euo pipefail
 cd "$(dirname "$0")"
 : "${MIMIR_TV_URL:=}"
-: "${MIMIR_TV_APP_URL:=}"
 SDK=${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}
 BT=$SDK/build-tools/34.0.0
 JAR=$SDK/platforms/android-34/android.jar
@@ -20,8 +18,7 @@ rm -rf out && mkdir -p out/classes out/gen out/res/values
 # A starting address (optional) is built in, not committed: a generated resource next to the committed ones.
 cat > out/res/values/url.xml <<EOF
 <?xml version="1.0" encoding="utf-8"?>
-<resources><string name="mimir_tv_url" translatable="false">${MIMIR_TV_URL}</string>
-<string name="mimir_tv_app_url" translatable="false">${MIMIR_TV_APP_URL}</string></resources>
+<resources><string name="mimir_tv_url" translatable="false">${MIMIR_TV_URL}</string></resources>
 EOF
 # A local signing key, made once and never committed (.gitignore). Updates must be signed with the same key.
 if [ ! -f mimir-tv.keystore ]; then

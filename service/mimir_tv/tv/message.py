@@ -31,7 +31,7 @@ PHOTO_FOR = 60  # seconds a photo waits for the TV
 PHOTO_MAX = 20 * 1024 * 1024  # a 48 MP iPhone photo as HEIC, sent as it is by the app
 PHOTO_TYPES = ("image/jpeg", "image/png", "image/webp", "image/heic", "image/heif")  # the TV decodes each (Android 9+)
 PING = 10  # seconds between keep-alives on the stream
-SEND_PAGE = Path(__file__).parent / "static" / "send.html"
+SEND_PAGE = Path(__file__).parent.parent / "static" / "send.html"
 # The home network's private ranges: the app reaches mimir-tv on the home Wi-Fi (user's choice, 2026-12-05: anyone on
 # the Wi-Fi may draw on the TV). Reached through Caddy only, so the sender is X-Forwarded-For's first address.
 HOME = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))

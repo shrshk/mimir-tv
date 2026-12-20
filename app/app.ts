@@ -285,52 +285,12 @@ const sources: Sources = {
     await store.set(TOKEN, ((await r.json()) as { token: string }).token);
     return { ok: true, error: '', server };
   },
-  // On a TV: listen for "Play on TV" (mimir-tv's tvlink.py, an event stream). seq is when the last play came, so a new
-  // one is newer than any handled before, across reconnects; state "ended" asks the app to connect again.
-  listenTv: async ([base, name]) => {
-    let last = { seq: 0, id: '', state: 'linking' };
-    return fetch(`${base}/api/tv/listen?name=${encodeURIComponent(name)}`, signed({
-      exactStreamOpen: true,
-      exactIdleTimeout: 60000,
-      exactStream: (event: { type: string; data?: unknown }) => {
-        if (event.type === 'open') last = { ...last, state: 'linked' };
-        else if (event.type === 'message') {
-          try {
-            const m = JSON.parse(String(event.data)) as { kind?: string; id?: string };
-            if (m.kind === 'play' && typeof m.id === 'string' && /^[0-9a-z-]{1,64}$/i.test(m.id)) {
-              last = { seq: Date.now(), id: m.id, state: 'linked' };
-            }
-          } catch {
-            // not a message for this app
-          }
-        } else if (event.type === 'error') last = { ...last, state: 'ended' };
-        return last;
-      },
-    } as RequestInit)) as unknown as Promise<{ seq: number; id: string; state: string }>;
-  },
-  // A friend's TV signs in: a code to show, which the friend types on their phone (Settings > Sign in a TV).
-  startPair: async ([base]) => {
-    const r = await fetch(`${base}/api/tv/pair`, { method: 'POST' });
-    if (!r.ok) throw new Error(`mimir-tv answered ${r.status}`);
-    const p = (await r.json()) as { code: string; secret: string };
-    return { code: p.code, secret: p.secret };
-  },
   // A friend's device on Tailscale: the profile linked to its Tailscale account signs in with no password
   // (profiles.py /api/tailnet-sign-in). Not linked (404) or not on Tailscale: the sign-in screen stays.
   tailnetSignIn: async ([base], store) => {
     const r = await fetch(`${base}/api/tailnet-sign-in`, { method: 'POST' });
     if (!r.ok) return { ok: false, error: '' };
     await store.set(TOKEN, ((await r.json()) as { token: string }).token);
-    return { ok: true, error: '' };
-  },
-  checkPair: async ([base, secret], store) => {
-    const r = await fetch(`${base}/api/tv/pair/check`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret }),
-    });
-    if (!r.ok) throw new Error(`mimir-tv answered ${r.status}`);
-    const t = ((await r.json()) as { token: string }).token;
-    if (!t) return { ok: false, error: '' };
-    await store.set(TOKEN, t);
     return { ok: true, error: '' };
   },
   // A friend signs in their TV's Jellyfin app: the code its Quick Connect shows.
@@ -517,8 +477,7 @@ const sources: Sources = {
   },
   // Off Continue watching, in every Jellyfin app (Jellyfin forgets where it was left; watched stays).
   forgetResume: async ([base, id]) => send(base, 'DELETE', `/api/jf/resume/${encodeURIComponent(id)}`),
-  ackTvPlay: async ([base, id]) => send(base, 'POST', '/api/tv/ack', { id }),
-  // Draw on the TV (mimir-tv's tvmessage.py, as the web page's /send does): a piece of a stroke, or clear.
+  // Draw on the TV (mimir-tv's tv/message.py, as the web page's /send does): a piece of a stroke, or clear.
   sendStroke: async ([base, id, color, width, points, aspect, hold]) =>
     send(base, 'POST', '/api/tv/send', {
       message: {

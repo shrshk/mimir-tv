@@ -53,9 +53,6 @@ FRIEND_ROUTES = [
         ("POST", r"/api/join"),
         ("POST", r"/api/tailnet-sign-in"),
         ("POST", r"/api/tv-code"),
-        ("GET", r"/api/tv/listen"),
-        ("POST", r"/api/tv/ack"),
-        ("POST", r"/api/tv/pair(/check)?"),
         ("POST", r"/api/logout"),
         ("GET", r"/api/me"),
         ("GET", r"/api/connectors"),
@@ -81,8 +78,6 @@ OPEN = {
     ("POST", "/api/login"),
     ("POST", "/api/join"),
     ("POST", "/api/tailnet-sign-in"),
-    ("POST", "/api/tv/pair"),
-    ("POST", "/api/tv/pair/check"),
 }
 ITEM_ID = re.compile(ID)
 IMAGE = re.compile(rf"/jf/Items/{ID}/Images/\w+(/\d+)?")  # Jellyfin serves images to anyone; no session needed

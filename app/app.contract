@@ -275,20 +275,12 @@ shape FriendsPage
   appLink: string
   refused: string  // why mimir-tv refused this device (a device on the Wi-Fi, not the tailnet), or ""
 
-// "Play on TV" as it reaches the app on a TV (tvlink.py): seq is when it came, state "linked" or "ended".
 shape LibraryPage
   id: string
   title: string
   cards: Card[]
 
-shape TvMsg
-  seq: number
-  id: string
-  state: string
 
-shape PairCode
-  code: string
-  secret: string
 
 shape InviteText
   text: string
@@ -317,16 +309,11 @@ shape Config
   base: string
   admin: string  // the address friends are managed at when this one can't (MIMIR_TV_ADMIN_URL), or ""
 
-// The TV (Android TV: no pointer at all; the TV's web shell, tvShell; tvOS for tests): a short Home for the remote.
+// The window: the web shows the tabs as a sidebar when it is wide.
 shape Viewport
   pointer: string
   width: number
 
-shape TvRow
-  key: string
-  name: string
-  cards: Card[]
-  toShow: bool
 
 // Draw on the TV (the web page's /send): a point as fractions of the pad (x, y 0..1) with the pen's pressure, so
 // the TV redraws each stroke at its own size.
@@ -391,16 +378,7 @@ component App
   // A friend's: the invite pasted on the Join page, and the code their TV's Jellyfin app shows.
   state joinText = ""
   state tvCode = ""
-  // On a TV: its name (the phone's TV menu shows it; at home, the name in mimir-tv's Settings), the last play it
-  // handled, and how many times it connected again; the friend's TV's sign-in code, renewed before it ends.
-  state tvName = "" persist
   state ccLabel = "" persist
-  // A TV whatever pointer its browser reports (a Fire TV says it has one): the TV's web shell (app 1, android/) sets
-  // this saved value (localStorage "exact.state.tvShell") the first time it opens the app.
-  state tvShell = false persist
-  state tvHandled = 0
-  state linkTry = 0
-  state pairTry = 0
   // The stream source's card a long press aimed at (its My list menu).
   state aimP = ""
   state aimKind = ""
@@ -452,10 +430,6 @@ component App
   mutation joined as shape JoinReply then afterJoin
   derive joinError = pending(joined) ? "" : failed(joined) ? "mimir-tv didn't answer. Try again." : match joined { case some(r) => r.error, case none => "" }
   mutation tvSigned as shape SignReply
-  derive tvLabel = tvName.trim() != "" ? tvName.trim() : "TV"
-  resource tvLink = listenTv(base, tvLabel, linkTry) when tv and base != "" and me.role != "" and not signingIn as shape TvMsg else empty()
-  resource pairCode = startPair(base, pairTry) when tv and signingIn as shape PairCode else empty()
-  mutation paired as shape SignReply refreshes me, home, list, tvs, extras, sources
   // A friend's device on Tailscale signs in by its Tailscale account first; the screen asks only when that fails.
   mutation tailnetSigned as shape SignReply refreshes me, home, list, tvs, extras, sources
   derive tvNoteText = pending(tvSigned) ? "Signing in…" : failed(tvSigned) ? "mimir-tv didn't answer. Try again." : match tvSigned { case some(r) => r.ok ? "Your TV is signed in." : r.error, case none => "" }
@@ -478,26 +452,10 @@ component App
   resource alerts = loadAlerts(base, top(nav).name == "alerts") when base != "" as shape Alert[] else empty()
   resource device = exactPage() as shape Host
   resource viewport = exactViewport() as shape Viewport
-  derive tv = viewport.pointer == "none" or device.platform == "tvos" or tvShell
   // The web shows the tabs as a sidebar from 840 px wide (Exact's web host): a person can hide it for the page's room.
-  derive wideWeb = device.platform == "web" and viewport.width >= 840 and not tv
-  // TV Home: four short rows; the title the remote is on shows large above them.
+  derive wideWeb = device.platform == "web" and viewport.width >= 840
   resource libraries = loadLibrary(base, "") when base != "" and me.role != "signin" as shape LibraryPage else empty()
   resource libPage = loadLibrary(base, top(nav).params.id) when top(nav).name == "library" as shape LibraryPage else empty()
-  derive tvRows = [
-    TvRow(key="resume", name="Continue watching", cards=home.resume.slice(0, 10), toShow=true),
-    TvRow(key="next", name="Next up", cards=home.next_up.slice(0, 10), toShow=true),
-    TvRow(key="list", name="My list", cards=titles.slice(0, 12), toShow=false),
-    TvRow(key="live", name="Live channels", cards=channels.slice(0, 10), toShow=false),
-    TvRow(key="library", name="Your library", cards=libraries.cards, toShow=false),
-  ]
-  // Where the remote starts on Home: the first title in Continue watching.
-  derive tvStart = match home.resume.at(0) { case some(c) => c.id, case none => "" }
-  // Where the remote starts on My list and in a library: the first poster.
-  derive listStart = match list.at(0) { case some(c) => c.id, case none => "" }
-  derive libStart = match libPage.cards.at(0) { case some(c) => c.id, case none => "" }
-  state tvTitle = ""
-  state tvSub = ""
   resource cast = castState() as shape CastState else empty()
   state tvNote = ""
   resource extras = loadExtras(base) when base != "" as shape ExtraRow[] else empty()
@@ -539,8 +497,6 @@ component App
   resource finds = loadFinds(base, findsTick) when base != "" and not friend and (isTitle(top(nav).name) or isShow(top(nav).name)) as shape SubFind[] else empty()
   mutation pageFind as shape SubFind refreshes finds
   derive findsActive = finds.filter(x => x.state == "searching" or x.state == "syncing" or x.state == "queued").length > 0
-  // The TV's player in the web shell: no header, and remote.js draws the time bar.
-  derive tvBar = tv and device.platform != "tvos"
   derive canFind = ccTracks.length == 0 and not friend and playing.id != "" and not failed(ccTracks)
   resource upNext = loadNext(base, playing.id) when isPlayer(top(nav).name) and playing.id != "" as shape NextUp else empty()
   derive nextIn = max(0, 10 - floor((now - endedAt) / 1000))
@@ -560,10 +516,9 @@ component App
   derive heroHref = hero.id == "" ? "" : hero.show != "" ? showHref("home", hero.show) : cardHref("home", hero)
   derive channels = list.filter(c => c.live)
   mutation reported as shape Reply parallel
-  mutation tvAcked as shape Reply parallel
   mutation whyAsked as shape WhyReply  // why the playing title failed (a moved or dropped episode, the source down)
   mutation alertActed as shape Reply refreshes alerts  // an alert's action done (an old copy of a show removed)
-  mutation alertsCleared as shape Reply refreshes alerts  // seen alerts hidden until their problem comes back  // a phone's play reached this TV (tvlink.py waits for it)
+  mutation alertsCleared as shape Reply refreshes alerts  // seen alerts hidden until their problem comes back
   mutation marked as shape Reply refreshes page, series, home
   mutation forgotten as shape Reply refreshes page, home, liveRecent
   mutation onTv as shape Reply
@@ -753,9 +708,6 @@ component App
   action castIt(id: string)
     send casted = castTitle(base, id, -1)
     tvNote = `Casting to ${cast.device}`
-  action focusCard(title: string, sub: string)
-    tvTitle = title
-    tvSub = sub
   action aimTitle(id: string)
     resumeAimed = id
   action aimChannel(id: string)
@@ -963,43 +915,11 @@ component App
     after(1, openFilm)
   action openFilm
     nav = push(back(nav), titleHref(nav.tab, filmId))
-  // The TV starts dark, as TV apps are; Settings › Appearance can change it after.
-  task tvDark when tv and theme == "system"
-    after(1, darkTv)
-  action darkTv
-    theme = "dark"
-    setScheme("dark")
-  task tvPlay when tv and tvLink.seq > tvHandled key=tvLink.seq
-    after(1, playFromTv)
-  task tvRelink when tv and base != "" and not signingIn and (failed(tvLink) or tvLink.state == "ended") key=linkTry
-    after(10000, relinkTv)
   task tailnetTry when signingIn and base != "" key=base
     after(1, signInByTailnet)
-  task tvPairPoll when tv and signingIn and pairCode.secret != ""
-    every(3000, pollPair)
-  task tvPairRenew when tv and signingIn key=pairTry
-    after(280000, renewPair)
-  // On a TV: play what a phone sent, connect again after a drop, and the sign-in code's checks.
-  action playFromTv
-    tvHandled = tvLink.seq
-    send tvAcked = ackTvPlay(base, tvLink.id)
-    plays = plays + 1
-    position = 0
-    sentAt = 0
-    seekTo = 0
-    nav = push(nav, path("player", tvLink.id))
-  action relinkTv
-    linkTry = linkTry + 1
-  action editTvName(v: string)
-    tvName = v
-  action pollPair
-    if pairCode.secret != "" and not pending(paired)
-      send paired = checkPair(base, pairCode.secret)
   action signInByTailnet
     if not pending(tailnetSigned)
       send tailnetSigned = tailnetSignIn(base)
-  action renewPair
-    pairTry = pairTry + 1
   action openSettings
     draft = server
     nav = push(nav, path("settings"))
@@ -1016,41 +936,24 @@ component App
     nav = back(nav)
 
   view
-    // navigationBack: Android's Back (the TV remote's) presses the page's tv-back control: the player's Close, a TV
-    // page's Back button. Exact's Android host takes Back only when the root names one.
+    // navigationBack: Android's Back presses the page's tv-back control: the player's Close. Exact's Android host takes Back only when the root names one.
     main navigationKey=`${top(nav).id}` navigationBack="tv-back" navigate=follow testId="app" width="100%" height="100%"
       display="flex" flex-direction="column"
       // The TV's player fills the screen: no tab row over the video (the remote's Back closes it).
-      if tv and not isPlayer(top(nav).name)
-        // A tablist is the platform's bottom bar wherever it is written: the TV's is a row of buttons on top.
-        // Alerts and Settings at its right, on every tab (a phone has them in Home's header).
-        row gap=16 padding="16px 48px 0" align-items="center" testId="tabs"
-          for tb in (liveTab ? ["home", "live", "search", "mylist"] : ["home", "search", "mylist"]) key=tb
-            button press=pick(tb) testId=`tab-${tb}` aria-pressed=(nav.tab == tb)
-              buttonStyle=(nav.tab == tb ? "filled" : "bordered")
-              image (tb == "home" ? "symbol:home" : tb == "live" ? "symbol:radio" : tb == "search" ? "symbol:search" : "symbol:heart")
-              text (tb == "home" ? "Home" : tb == "live" ? "Live TV" : tb == "search" ? "Search" : "My list")
-          row flex=1
-          if alerts.length > 0 and not friend
-            button press=openAlerts aria-label=`${alerts.length} alerts` testId="alerts" color="-exact-platform-color(ios systemRedColor, #ff3b30)"
-              image "symbol:notifications-fill"
-              text `${alerts.length}`
-          button press=openSettings aria-label="Settings" testId="settings"
-            image "symbol:settings"
       column flex=1 min-height=0 min-width=0 width="100%" position="relative"
         for t in nav.tabs key=t.name
           // The TV's tab row is plain buttons, so the panels the tablist would hide are hidden here.
           column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
-            display=(tv and nav.tab != t.name ? "none" : "flex")
+            display="flex"
             // The TV draws every page of a stack: those under the top stay (Back goes to them) but hidden.
             for e in t.stack key=e.id
               if isPlayer(e.name)
                 // A player is black in light and dark mode alike, as every video player is.
                 // exact-accept lower-colour-one-scheme
                 column background-color="#000000" navigationKey=`${e.id}` navigationPresentation="fullscreen"
-                  position="absolute" inset=0 display=(tv and e.id != top(nav).id ? "none" : "flex") flex-direction="column"
+                  position="absolute" inset=0 display="flex" flex-direction="column"
                   // On the TV the video has the whole screen; the remote's Back closes it (the web shell goes back).
-                  header display=(tv and device.platform != "tvos" ? "none" : "flex") align-items="center" gap=8 padding="8px 16px"
+                  header display="flex" align-items="center" gap=8 padding="8px 16px"
                     // exact-accept lower-colour-one-scheme
                     button id="tv-back" press=close aria-label="Close" testId="close" color="#ffffff"
                       image "symbol:close"
@@ -1072,25 +975,25 @@ component App
                       playsinline=true currentTime=seekTo durationchange=loaded timeupdate=timed pause=paused
                       ended=ended error=videoFailed width="100%" flex=1 min-height=0
                   if playWhy != ""
-                    row position="absolute" left=0 right=0 top=(tv ? 48 : 96) justify-content="center" padding="0 24px"
+                    row position="absolute" left=0 right=0 top=96 justify-content="center" padding="0 24px"
                       pointer-events="none"
                       // exact-accept lower-colour-one-scheme
                       text playWhy testId="play-why" color="#ffffff" background-color="rgba(0, 0, 0, 0.75)"
-                        text-align="center" padding="8px 14px" border-radius=8 font=(tv ? "-exact-title3" : "-exact-body")
+                        text-align="center" padding="8px 14px" border-radius=8 font="-exact-body"
                   // The CC line, over the video (Exact's video takes no caption track). On the TV it sits where subtitles
                   // do, near the foot (user, 2026-12-08); remote.js lifts it over the time bar while the bar shows.
                   if cueText != ""
-                    row position="absolute" left=0 right=0 bottom=(tv ? 44 : 128) justify-content="center"
+                    row position="absolute" left=0 right=0 bottom=128 justify-content="center"
                       pointer-events="none" padding="0 24px"
                       // exact-accept lower-colour-one-scheme
                       text cueText testId="cc-line" color="#ffffff" background-color="rgba(0, 0, 0, 0.65)"
                         white-space="pre-wrap" text-align="center" padding="4px 12px" border-radius=6
-                        font=(tv ? "-exact-title2" : "-exact-body")
+                        font="-exact-body"
                   // CC sits at the timeline's right end: the phone's just above the player's own controls; the TV's
                   // (the web shell, whose time bar remote.js draws) beside its time, shown with the bar and on Up.
                   if (ccTracks.length > 0 and not nativeCc) or canFind
-                    row position="absolute" left=(tvBar ? 48 : 16) right=(tvBar ? 48 : 16) bottom=(tvBar ? 54 : device.platform == "ios" ? 76 : 56)
-                      align-items="center" justify-content="flex-end" gap=10 testId=(tvBar ? "cc-tv" : "cc-bar")
+                    row position="absolute" left=16 right=16 bottom=(device.platform == "ios" ? 76 : 56)
+                      align-items="center" justify-content="flex-end" gap=10 testId="cc-bar"
                       pointer-events="none"
                       if findLine != ""
                         FindNote(line=findLine, limit=(findState == "limit"))
@@ -1113,7 +1016,7 @@ component App
                 // The web page's Categories sheet: a search, then each kind's categories with their channel counts;
                 // a tap picks or unpicks one (several can be picked), Done shows their channels.
                 column navigationKey=`${e.id}` navigationPresentation="modal" navigationScroll=`content-${e.id}`
-                  position="absolute" inset=0 display=(tv and e.id != top(nav).id ? "none" : "flex") flex-direction="column"
+                  position="absolute" inset=0 display="flex" flex-direction="column"
                   header display="flex" align-items="center" gap=8 padding="8px 16px"
                     button press=clearPicks testId="categories-clear"
                       text "Clear"
@@ -1145,7 +1048,7 @@ component App
                 // took the pen's downward strokes and closed the page.
                 column navigationKey=`${e.id}` navigationPresentation="fullscreen" navigationScroll=`content-${e.id}`
                   background-color="Canvas"
-                  position="absolute" inset=0 display=(tv and e.id != top(nav).id ? "none" : "flex") flex-direction="column"
+                  position="absolute" inset=0 display="flex" flex-direction="column"
                   header display="flex" align-items="center" gap=8 padding="8px 16px"
                     button press=clearPad testId="doodle-clear"
                       text "Clear"
@@ -1197,7 +1100,7 @@ component App
                         text photoNote color="-exact-secondary-label" font="-exact-footnote"
               else if e.name == "settings"
                 column navigationKey=`${e.id}` navigationPresentation="modal" navigationScroll=`content-${e.id}`
-                  position="absolute" inset=0 display=(tv and e.id != top(nav).id ? "none" : "flex") flex-direction="column"
+                  position="absolute" inset=0 display="flex" flex-direction="column"
                   header display="flex" align-items="center" gap=8 padding="8px 16px"
                     button press=cancelSettings testId="cancel"
                       text "Cancel"
@@ -1211,15 +1114,6 @@ component App
                           aria-label="mimir-tv address" testId="server" flex=1 min-width=0
                       footer
                         text "The Mac running mimir-tv, with its port, for example http://my-mac.local:8723."
-                    if tv
-                      section
-                        header
-                          text "This TV"
-                        row
-                          input value=tvName input=editTvName placeholder="TV" aria-label="This TV's name" testId="tv-name"
-                            flex=1 min-width=0
-                        footer
-                          text (tvLink.state == "linked" ? `Phones play here as "${tvLabel}".` : "Not linked to mimir-tv yet.")
                     if owner
                       section
                         header
@@ -1232,7 +1126,7 @@ component App
                           text (friendsElsewhere ? "Opens mimir tv at its Tailscale address: managing friends needs Tailscale on." : "Add friends, choose what each one sees, and send them an invite.")
                     // The admin page (mimir-tv's own /settings) in the browser: the owner's, not on the TV (made for a
                     // pointer, and a TV can't save there). It saves from this Mac or a device on the tailnet.
-                    if owner and not tv
+                    if owner
                       section
                         header
                           text "Admin"
@@ -1259,7 +1153,7 @@ component App
                           row
                             text tvNoteText testId="tv-code-note"
                         footer
-                          text (me.jellyfin != "" ? `On your TV, open mimir tv, or Quick Connect in a Jellyfin app with the server ${me.jellyfin}, and type the code it shows here.` : "On your TV, open mimir tv (or Quick Connect in a Jellyfin app) and type the code it shows here.") testId="tv-code-help"
+                          text (me.jellyfin != "" ? `In Wholphin or another Jellyfin app on your TV, type the server ${me.jellyfin}, choose Quick Connect, and type the code it shows here.` : "In Wholphin or another Jellyfin app on your TV, choose Quick Connect, and type the code it shows here.") testId="tv-code-help"
                     if not owner and not friend
                       section
                         row
@@ -1314,35 +1208,26 @@ component App
                             text "Dark"
               else
                 column navigationKey=`${e.id}` navigationScroll=`content-${e.id}` position="absolute" inset=0
-                  display=(tv and e.id != top(nav).id ? "none" : "flex") flex-direction="column"
+                  display="flex" flex-direction="column"
                   // No divider under it on a TV (the tab row is above it there), and none at all on the TV's Home:
                   // its buttons are on the tab row.
-                  header display=(tv and e.name == "home" ? "none" : "flex") flex-wrap="wrap" align-items="center" gap=(tv ? 16 : 8)
-                    padding=(tv ? "16px 48px 8px" : "8px 16px")
-                    border-bottom-width=(tv ? 0 : 1)
+                  header display="flex" flex-wrap="wrap" align-items="center" gap=8
+                    padding="8px 16px"
+                    border-bottom-width=1
                     // The sidebar hidden (a wide web screen): the menu button leads the page's own header.
                     if wideWeb and navHidden and e.id == top(nav).id
                       button press=toggleNav buttonStyle="plain" aria-label="Show the menu" testId="nav-show"
                         image "symbol:menu"
-                    if tv and e.name != "home" and e.name != "live" and e.name != "search" and e.name != "mylist"
-                      button id="tv-back" press=goBack testId="tv-back" aria-label="Back" appearance="none" width=56 height=56
-                        border-radius="50%" display="flex" align-items="center" justify-content="center" border-width=0
-                        padding=0 background-color="-exact-tertiary-fill" color="-exact-label"
-                        :focus-visible
-                          scale=1.1
-                          box-shadow="0 0 0 4px #ffffff"
-                        image "symbol:back" width=26 height=26
                     text (isTitle(e.name) ? page.title : isShow(e.name) ? series.title : isPerson(e.name) ? person.name : e.name == "onApps" ? onApp.title : e.name == "folder" ? folder.title : e.name == "friend" ? friendName : e.name == "library" ? libPage.title : heading(e.name)) role="heading"
                       aria-level=(isTitle(e.name) or isShow(e.name) or isPerson(e.name) ? 2 : 1) flex=1
-                      opacity=(tv and (e.name == "home" or isTitle(e.name) or isShow(e.name)) ? 0 : 1)
-                    if e.name == "home" and alerts.length > 0 and not friend and not tv
+                    if e.name == "home" and alerts.length > 0 and not friend
                       button press=openAlerts aria-label=`${alerts.length} alerts` testId="alerts" color="-exact-platform-color(ios systemRedColor, #ff3b30)"
                         image "symbol:notifications-fill"
                         text `${alerts.length}`
-                    if e.name == "home" and not tv and not friend
+                    if e.name == "home" and not friend
                       button press=openDoodle aria-label="Draw on the TV" testId="doodle"
                         image "symbol:pencil"
-                    if e.name == "home" and not tv
+                    if e.name == "home"
                       button press=openSettings aria-label="Settings" testId="settings"
                         image "symbol:settings"
                     if e.name == "search"
@@ -1351,25 +1236,7 @@ component App
                     if e.name == "live"
                       input type="search" value=liveQuery input=searchLive placeholder="Channels and what's on"
                         aria-label="Search channels" testId="live-search" width="100%"
-                  if e.name == "home" and tv
-                    column flex=1 min-height=0 testId="tv-home"
-                      column padding="24px 48px 8px" gap=4
-                        text (tvTitle != "" ? tvTitle : "mimir tv") font="-exact-large-title" testId="tv-focus-title"
-                          white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
-                        text tvSub font="-exact-title3" color="-exact-secondary-label" white-space="nowrap"
-                          overflow="hidden" text-overflow="ellipsis"
-                      scroll id=`content-${e.id}` flex=1 min-height=0 scroll-behavior="smooth" testId="home"
-                        column padding-bottom=48
-                          for r in tvRows key=r.key
-                            if r.cards.length > 0
-                              column gap=4 padding-top=8
-                                text r.name role="heading" aria-level=2 font="-exact-title3" padding-left=48
-                                scroll overflow-x="scroll" overflow-y="hidden" scrollbar-width="none" width="100%"
-                                  min-width=0 scroll-behavior="smooth" testId=`tvshelf-${r.key}`
-                                  row gap=20 padding="12px 48px"
-                                    for c in r.cards key=c.id
-                                      TvPoster(card=c, testId=`tv-${r.key}-${c.id}`, focused=focusCard(c.title, c.sub), first=(r.key == "resume" and c.id == tvStart), opened=follow(r.toShow and c.show != "" ? showHref(t.name, c.show) : cardHref(t.name, c)))
-                  else if e.name == "home"
+                  if e.name == "home"
                     scroll id=`content-${e.id}` flex=1 min-height=0 testId="home"
                       column padding-bottom=24
                         if hero.id != ""
@@ -1443,16 +1310,14 @@ component App
                           // Tailscale-only name off the tailnet), not a Mac that is off.
                           column testId="away" align-items="center" gap=12
                             EmptyState(symbol="symbol:alert", title="Can't Reach mimir-tv",
-                              message=(tv ? `No answer from ${base}. Check that the Mac running mimir-tv is on.`
-                                : `No answer from ${base}. Check the server address in Settings. Away from home, turn on Tailscale.`))
-                            if not tv
-                              button press=openJoin buttonStyle="bordered" testId="away-join"
-                                text "Join with an Invite"
+                              message=`No answer from ${base}. Check the server address in Settings. Away from home, turn on Tailscale.`)
+                            button press=openJoin buttonStyle="bordered" testId="away-join"
+                              text "Join with an Invite"
                   else if e.name == "live"
                     column flex=1 min-height=0
                       scroll overflow-x="scroll" overflow-y="hidden" scrollbar-width="none" width="100%" min-width=0
                         flex-shrink=0
-                        row gap=8 padding=(tv ? "4px 48px 8px" : "4px 16px 8px")
+                        row gap=8 padding="4px 16px 8px"
                           button press=pickAll testId="group-all"
                             buttonStyle=(livePicked.length == 0 and not liveFav ? "filled" : "bordered")
                             text "All"
@@ -1475,14 +1340,14 @@ component App
                           column padding-bottom=24
                             if liveRecent.length > 0 and livePicked.length == 0 and not liveFav and liveQuery.trim() == ""
                               column gap=8 padding-top=4 padding-bottom=8
-                                text "Continue watching" role="heading" aria-level=2 font="-exact-title3" padding-left=(tv ? 48 : 16) padding-right=16
+                                text "Continue watching" role="heading" aria-level=2 font="-exact-title3" padding-left=16 padding-right=16
                                 scroll overflow-x="scroll" overflow-y="hidden" scrollbar-width="none" width="100%" min-width=0 testId="live-recent"
-                                  row gap=12 padding-left=(tv ? 48 : 16) padding-right=(tv ? 48 : 16)
+                                  row gap=12 padding-left=16 padding-right=16
                                     for ch in liveRecent key=ch.id
                                       RecentChannel(channel=ch, href=path("livePlayer", ch.id), aim=aimChannel(ch.id))
-                              text "All channels" role="heading" aria-level=2 font="-exact-title3" padding=(tv ? "8px 48px 4px" : "8px 16px 4px")
+                              text "All channels" role="heading" aria-level=2 font="-exact-title3" padding="8px 16px 4px"
                             for ch in live.channels key=ch.id
-                              ChannelRow(channel=ch, href=path("livePlayer", ch.id), heart=toggleList(ch.id, not ch.fav), tv=tv)
+                              ChannelRow(channel=ch, href=path("livePlayer", ch.id), heart=toggleList(ch.id, not ch.fav))
                             if live.channels.length < live.total
                               button press=moreChannels buttonStyle="bordered" testId="more-channels" margin="12px 16px"
                                 text `Show more · ${live.total - live.channels.length} left`
@@ -1529,13 +1394,10 @@ component App
                                     for pp in people key=pp.id
                                       link href=personHref("search", pp.id) testId=`who-${pp.id}` aria-label=pp.name flex-shrink=0
                                         PersonChip(person=pp)
-                              row display=(tv ? "flex" : "grid") flex-wrap="wrap" grid-template-columns="repeat(auto-fill, minmax(6.5rem, 1fr))"
-                                gap=(tv ? 24 : 12) padding=(tv ? "16px 48px" : "16px")
+                              row display="grid" flex-wrap="wrap" grid-template-columns="repeat(auto-fill, minmax(6.5rem, 1fr))"
+                                gap=12 padding="16px"
                                 for c in hits key=c.id
-                                  if tv
-                                    TvPoster(card=c, testId=`hit-${c.id}`, focused=focusCard(c.title, c.sub), first=false, opened=follow(cardHref("search", c)))
-                                  else
-                                    Poster(card=c, href=cardHref("search", c), testId=`hit-${c.id}`)
+                                  Poster(card=c, href=cardHref("search", c), testId=`hit-${c.id}`)
                               // A stream source's own search can take many seconds (the site's, the first time a word is
                               // searched): say it is still looking, and show no rows from the search before.
                               if current(found)
@@ -1551,18 +1413,10 @@ component App
                         message="Add a title to My list in mimir-tv or any Jellyfin app.")
                     else
                       scroll id=`content-${e.id}` flex=1 min-height=0
-                        if tv
-                          column padding="8px 48px 0" gap=4 testId="tv-focus-line"
-                            text (tvTitle != "" ? tvTitle : " ") font="-exact-title1" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
-                            text (tvSub != "" ? tvSub : " ") font="-exact-title3" color="-exact-secondary-label" white-space="nowrap" overflow="hidden"
-                              text-overflow="ellipsis"
-                        row display=(tv ? "flex" : "grid") flex-wrap="wrap" grid-template-columns="repeat(auto-fill, minmax(6.5rem, 1fr))"
-                          gap=(tv ? 24 : 12) padding=(tv ? "16px 48px 48px" : "16px")
+                        row display="grid" flex-wrap="wrap" grid-template-columns="repeat(auto-fill, minmax(6.5rem, 1fr))"
+                          gap=12 padding="16px"
                           for c in list key=c.id
-                            if tv
-                              TvPoster(card=c, testId=`mine-${c.id}`, focused=focusCard(c.title, c.sub), first=(c.id == listStart), opened=follow(cardHref("mylist", c)))
-                            else
-                              Poster(card=c, href=cardHref("mylist", c), testId=`mine-${c.id}`)
+                            Poster(card=c, href=cardHref("mylist", c), testId=`mine-${c.id}`)
                   else if isShow(e.name)
                     if failed(series)
                       EmptyState(symbol="symbol:alert", title="Can't Open", message="mimir-tv didn't answer.")
@@ -1570,97 +1424,6 @@ component App
                       // A resource keeps its last value while the next loads: another page's (a search's title) until then.
                       column flex=1 align-items="center" justify-content="center" testId="show-loading"
                         progress aria-label="Loading"
-                    else if tv
-                      // A show on the TV: its next episode first, the seasons, then each episode as a large card.
-                      scroll id=`content-${e.id}` flex=1 min-height=0 testId="show"
-                        column gap=28 padding="16px 48px 48px"
-                          row gap=40 align-items="flex-start"
-                            // Small enough that the seasons and the episodes start on the first screen.
-                            image series.thumb alt="" width=180 height=270 object-fit="cover" border-radius=14 flex-shrink=0
-                              background-color="-exact-secondary-background"
-                            column flex=1 min-width=0 gap=14
-                              text series.title font="-exact-large-title" testId="tv-show-name"
-                              text series.facts font="-exact-title3" color="-exact-secondary-label" testId="show-facts"
-                              if series.genres != ""
-                                text series.genres font="-exact-headline" color="-exact-secondary-label"
-                              if series.desc != ""
-                                text series.desc font="-exact-title3" line-clamp=4 testId="show-desc"
-                              row gap=16 flex-wrap="wrap" padding-top=8 align-items="flex-start"
-                                if series.nextId != ""
-                                  // As tall as the round icons beside it.
-                                  // exact-accept lower-colour-one-scheme
-                                  button press=play(t.name, series.nextId) testId="play-next" autofocus=true appearance="none"
-                                    height=64 padding="0 32px" border-radius=32 border-width=0 background-color="AccentColor"
-                                    color="#ffffff" display="flex" align-items="center" gap=10 flex-shrink=0
-                                    :focus-visible
-                                      scale=1.06
-                                      box-shadow="0 0 0 4px #ffffff"
-                                    // exact-accept lower-colour-one-scheme
-                                    image "symbol:play-fill" width=26 height=26 color="#ffffff"
-                                    // exact-accept lower-colour-one-scheme
-                                    text series.nextLabel font="-exact-title3" font-weight=600 color="#ffffff"
-                                IconToggle(icon=(seriesListed ? "symbol:heart-fill" : "symbol:heart"),
-                                  label=(seriesListed ? "In My list" : "My list"), on=seriesListed,
-                                  press=toggleList(series.id, not seriesListed), testId="show-list",
-                                  iconId=(seriesListed ? "show-list-on" : "show-list-off"),
-                                  tint=(seriesListed ? "-exact-platform-color(ios systemRedColor, #ff3b30)" : "-exact-label"), tv=true)
-                          // One row each, scrolling sideways (as Wholphin's): Down goes seasons → episodes and Up back,
-                          // where wrapped rows sent the remote from one line of seasons to another.
-                          if series.seasons.length > 1
-                            scroll overflow-x="scroll" overflow-y="hidden" scrollbar-width="none" min-width=0
-                              margin="0 -48px" testId="tv-seasons"
-                              row gap=12 padding="4px 48px"
-                                // The picked season filled white: the system's "filled" drew it with no edge on the TV and
-                                // "bordered" with one, so the season not picked looked picked; AccentColor is black there (2026-12-16).
-                                for se in series.seasons key=`${se.n}`
-                                  // exact-accept lower-colour-one-scheme
-                                  button press=pickSeason(series.id, se.n) testId=`season-${se.n}` flex-shrink=0
-                                    aria-pressed=(se.n == shownSeason) appearance="none" height=56 padding="0 28px"
-                                    border-radius=28 border-width=2 border-style="solid"
-                                    border-color=(se.n == shownSeason ? "#ffffff" : "-exact-separator")
-                                    background-color=(se.n == shownSeason ? "#ffffff" : "transparent")
-                                    :focus-visible
-                                      scale=1.06
-                                      box-shadow="0 0 0 4px #ffffff"
-                                    // exact-accept lower-colour-one-scheme
-                                    text se.name font="-exact-title3" font-weight=600
-                                      color=(se.n == shownSeason ? "#000000" : "-exact-label")
-                          scroll overflow-x="scroll" overflow-y="hidden" scrollbar-width="none" min-width=0
-                            margin="0 -48px" testId="tv-episodes"
-                            row gap=24 align-items="flex-start" padding="4px 48px 8px"
-                              for ep in series.episodes key=ep.id
-                                if ep.season == shownSeason
-                                  // The card plays; CC under it (Down from the card), the owner's.
-                                  column gap=8 width=320 flex-shrink=0 align-items="flex-start"
-                                    button press=play(t.name, ep.id) testId=`ep-${ep.id}` aria-label=`${ep.n}. ${ep.title}`
-                                      width=320 flex-shrink=0 text-align="start" padding=0
-                                      column gap=6 width="100%"
-                                        if ep.still != ""
-                                          image ep.still alt="" width="100%" aspect-ratio="16/9" object-fit="cover" border-radius=10
-                                            background-color="-exact-secondary-background"
-                                        else
-                                          // No picture of its own (a stream source's episodes): the show's poster, dimmed,
-                                          // with the episode's number, not a broken image.
-                                          // exact-accept lower-colour-one-scheme
-                                          box position="relative" width="100%" aspect-ratio="16/9" border-radius=10 overflow="hidden"
-                                            background-color="#000000" testId=`ep-art-${ep.id}`
-                                            image series.thumb alt="" width="100%" height="100%" object-fit="cover" opacity=0.45
-                                            // exact-accept lower-colour-one-scheme
-                                            text `S${ep.season} E${ep.n}` position="absolute" left=14 bottom=8 font="-exact-large-title"
-                                              color="#ffffff"
-                                        if ep.progress > 0 and not ep.played
-                                          row height=4 border-radius=2 background-color="-exact-tertiary-fill"
-                                            row width=`${ep.progress}%` height=4 border-radius=2 background-color="AccentColor"
-                                        else
-                                          // The same height either way, so each card's CC sits in one line (Down reaches its own).
-                                          row height=4
-                                        text `${ep.n}. ${ep.title}` font="-exact-headline" line-clamp=1
-                                        text ([ep.minutes > 0 ? `${ep.minutes} min` : "", ep.played ? "Watched" : ""].filter(x => x != "").join(" · "))
-                                          font="-exact-subheadline" color="-exact-secondary-label" testId=`ep-state-${ep.id}`
-                                    if not friend and series.id == e.params.id
-                                      CcChip(cc=ep.cc, state=finds.filter(x => x.id == ep.id).map(x => x.state).join(""),
-                                        progress=sum(finds.filter(x => x.id == ep.id).map(x => x.progress)),
-                                        press=findFor(ep.id), testId=`ep-cc-${ep.id}`, size=48)
                     else
                       scroll id=`content-${e.id}` flex=1 min-height=0 testId="show"
                         column gap=12 padding-top=16 padding-bottom=24
@@ -1673,7 +1436,7 @@ component App
                           // As a title's page: Play across, then one row of round icons.
                           column gap=12 padding-left=16 padding-right=16
                             if series.nextId != ""
-                              button press=play(t.name, series.nextId) buttonStyle="filled" testId="play-next" autofocus=tv
+                              button press=play(t.name, series.nextId) buttonStyle="filled" testId="play-next"
                                 width="100%"
                                 image "symbol:play-fill"
                                 text series.nextLabel
@@ -1686,7 +1449,7 @@ component App
                                 label=(seriesListed ? "In My list" : "Add to My list"), on=seriesListed,
                                 press=toggleList(series.id, not seriesListed), testId="show-list",
                                 iconId=(seriesListed ? "show-list-on" : "show-list-off"),
-                                tint=(seriesListed ? "-exact-platform-color(ios systemRedColor, #ff3b30)" : "-exact-label"), tv=false)
+                                tint=(seriesListed ? "-exact-platform-color(ios systemRedColor, #ff3b30)" : "-exact-label"))
                               if series.nextId != "" and tvs.length > 0
                                 TvButton(tvs=tvs, menu="tv-menu-show", pick=playTv(series.nextId))
                               if device.platform == "ios"
@@ -1735,18 +1498,10 @@ component App
                       EmptyState(symbol="symbol:alert", title="Nothing Here", message="This library has no titles yet.")
                     else
                       scroll id=`content-${e.id}` flex=1 min-height=0 testId="library"
-                        if tv
-                          column padding="8px 48px 0" gap=4 testId="tv-focus-line"
-                            text (tvTitle != "" ? tvTitle : " ") font="-exact-title1" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
-                            text (tvSub != "" ? tvSub : " ") font="-exact-title3" color="-exact-secondary-label" white-space="nowrap" overflow="hidden"
-                              text-overflow="ellipsis"
-                        row display=(tv ? "flex" : "grid") flex-wrap="wrap" grid-template-columns="repeat(auto-fill, minmax(6.5rem, 1fr))"
-                          gap=(tv ? 24 : 12) padding=(tv ? "16px 48px 48px" : "16px")
+                        row display="grid" flex-wrap="wrap" grid-template-columns="repeat(auto-fill, minmax(6.5rem, 1fr))"
+                          gap=12 padding="16px"
                           for c in libPage.cards key=c.id
-                            if tv
-                              TvPoster(card=c, testId=`lib-card-${c.id}`, focused=focusCard(c.title, c.sub), first=(c.id == libStart), opened=follow(cardHref(t.name, c)))
-                            else
-                              Poster(card=c, href=cardHref(t.name, c), testId=`lib-card-${c.id}`)
+                            Poster(card=c, href=cardHref(t.name, c), testId=`lib-card-${c.id}`)
                   else if e.name == "friends"
                     list id=`content-${e.id}` appearance="auto" listStyle="inset-grouped" flex=1 min-height=0 testId="friends"
                       section
@@ -1982,75 +1737,6 @@ component App
                     // A resource keeps its last value while the next loads: another page's (a search's title) until then.
                     column flex=1 align-items="center" justify-content="center" testId="title-loading"
                       progress aria-label="Loading"
-                  else if tv
-                    // A title on the TV: big poster and words, the remote starting on Play; nothing a phone alone uses.
-                    scroll id=`content-${e.id}` flex=1 min-height=0 testId="title"
-                      column gap=28 padding="16px 48px 48px"
-                        row gap=40 align-items="flex-start"
-                          image page.thumb alt="" width=300 height=450 object-fit="cover" border-radius=14 flex-shrink=0
-                            background-color="-exact-secondary-background"
-                          column flex=1 min-width=0 gap=14
-                            text page.title font="-exact-large-title" testId="tv-title-name"
-                            text page.facts font="-exact-title3" color="-exact-secondary-label" testId="facts"
-                            if page.genres != ""
-                              text page.genres font="-exact-headline" color="-exact-secondary-label"
-                            if page.show != ""
-                              link href=showHref(t.name, page.show) testId="to-show" font="-exact-title3" color="AccentColor"
-                                text page.showTitle
-                            text page.desc font="-exact-title3" line-clamp=4 testId="desc"
-                            row gap=16 flex-wrap="wrap" padding-top=8 align-items="flex-start"
-                              // As tall as the round icons beside it.
-                              // exact-accept lower-colour-one-scheme
-                              button press=play(t.name, e.params.id) testId="play" autofocus=true appearance="none" height=64
-                                padding="0 32px" border-radius=32 border-width=0 background-color="AccentColor" color="#ffffff"
-                                display="flex" align-items="center" gap=10 flex-shrink=0
-                                :focus-visible
-                                  scale=1.06
-                                  box-shadow="0 0 0 4px #ffffff"
-                                // exact-accept lower-colour-one-scheme
-                                image "symbol:play-fill" width=26 height=26 color="#ffffff"
-                                // exact-accept lower-colour-one-scheme
-                                text (page.progress > 0 and not page.played ? "Resume" : "Play") font="-exact-title3" font-weight=600 color="#ffffff"
-                              IconToggle(icon=(page.played ? "symbol:icon.watchedfill" : "symbol:icon.watched"),
-                                label=(page.played ? "Watched" : "Mark watched"), on=page.played,
-                                press=toggleWatched(page.id, not page.played), testId="watched",
-                                iconId=(page.played ? "watched-on" : "watched-off"),
-                                tint=(page.played ? "AccentColor" : "-exact-label"), tv=true)
-                              IconToggle(icon=(pageListed ? "symbol:heart-fill" : "symbol:heart"),
-                                label=(pageListed ? "In My list" : "My list"), on=pageListed,
-                                press=toggleList(page.id, not pageListed), testId="list",
-                                iconId=(pageListed ? "list-on" : "list-off"),
-                                tint=(pageListed ? "-exact-platform-color(ios systemRedColor, #ff3b30)" : "-exact-label"), tv=true)
-                              if page.progress > 0 and not page.played
-                                IconAction(icon="symbol:minus-circle", label="Remove from Continue watching",
-                                  press=forget(page.id), testId="forget", iconId="forget-icon", tint="-exact-label", tv=true)
-                              // A title with subtitles: CC is a button on the TV, the player's own setting (user,
-                              // 2026-12-11: a badge the remote can't reach read as no CC). Without: get them.
-                              if not friend and page.apps.length == 0 and page.id == e.params.id and (page.cc or finds.filter(x => x.id == page.id and x.state == "done").length > 0)
-                                IconToggle(icon="symbol:icon.cc", label=(ccLabel != "" ? "Subtitles on" : "Subtitles off"),
-                                  on=(ccLabel != ""), press=toggleCc, testId="title-cc",
-                                  iconId=(ccLabel != "" ? "cc-on" : "cc-off"),
-                                  tint=(ccLabel != "" ? "AccentColor" : "-exact-label"), tv=true)
-                              else if not friend and page.apps.length == 0 and page.id == e.params.id
-                                CcChip(cc=page.cc, state=finds.filter(x => x.id == page.id).map(x => x.state).join(""),
-                                  progress=sum(finds.filter(x => x.id == page.id).map(x => x.progress)),
-                                  press=findFor(page.id), testId="title-cc", size=64)
-                        if page.people.length > 0
-                          column gap=12
-                            text "Cast & crew" role="heading" aria-level=3 font="-exact-title2"
-                            row gap=20 flex-wrap="wrap" align-items="flex-start"
-                              for pp in page.people key=`${pp.id}${pp.name}${pp.small}`
-                                if pp.id != ""
-                                  link href=personHref(t.name, pp.id) testId=`person-${pp.id}` aria-label=pp.name flex-shrink=0
-                                    PersonChip(person=pp)
-                                else
-                                  PersonChip(person=pp)
-                        if page.more.length > 0
-                          column gap=12
-                            text "More like this" role="heading" aria-level=3 font="-exact-title2"
-                            row gap=20 flex-wrap="wrap"
-                              for c in page.more key=c.id
-                                TvPoster(card=c, testId=`tv-more-${c.id}`, focused=focusCard(c.title, c.sub), first=false, opened=follow(cardHref(t.name, c)))
                   else
                     scroll id=`content-${e.id}` flex=1 min-height=0 testId="title"
                       column gap=12 padding-top=16 padding-bottom=24
@@ -2074,7 +1760,7 @@ component App
                                 image "symbol:open-app"
                                 text `Open in ${a.name}`
                           else
-                            button press=play(t.name, e.params.id) buttonStyle="filled" testId="play" autofocus=tv width="100%"
+                            button press=play(t.name, e.params.id) buttonStyle="filled" testId="play" width="100%"
                               image "symbol:play-fill"
                               text (page.progress > 0 and not page.played ? "Resume" : "Play")
                           if cast.connected
@@ -2086,12 +1772,12 @@ component App
                               label=(page.played ? "Watched" : "Mark watched"), on=page.played,
                               press=toggleWatched(page.id, not page.played), testId="watched",
                               iconId=(page.played ? "watched-on" : "watched-off"),
-                              tint=(page.played ? "AccentColor" : "-exact-label"), tv=false)
+                              tint=(page.played ? "AccentColor" : "-exact-label"))
                             IconToggle(icon=(pageListed ? "symbol:heart-fill" : "symbol:heart"),
                               label=(pageListed ? "In My list" : "Add to My list"), on=pageListed,
                               press=toggleList(page.id, not pageListed), testId="list",
                               iconId=(pageListed ? "list-on" : "list-off"),
-                              tint=(pageListed ? "-exact-platform-color(ios systemRedColor, #ff3b30)" : "-exact-label"), tv=false)
+                              tint=(pageListed ? "-exact-platform-color(ios systemRedColor, #ff3b30)" : "-exact-label"))
                             if not friend and page.apps.length == 0 and page.id == e.params.id
                               CcChip(cc=page.cc, state=finds.filter(x => x.id == page.id).map(x => x.state).join(""),
                                 progress=sum(finds.filter(x => x.id == page.id).map(x => x.progress)),
@@ -2102,7 +1788,7 @@ component App
                               cast-button
                             if page.progress > 0 and not page.played
                               IconAction(icon="symbol:minus-circle", label="Remove from Continue watching",
-                                press=forget(page.id), testId="forget", iconId="forget-icon", tint="-exact-label", tv=false)
+                                press=forget(page.id), testId="forget", iconId="forget-icon", tint="-exact-label")
                             GoogleLink(href=page.google, testId="google")
                           if tvNote != ""
                             text tvLine font="-exact-footnote" color="-exact-secondary-label" testId="tv-note"
@@ -2133,60 +1819,50 @@ component App
       // A phone keeps its tabs at the bottom; a TV puts them on top, where the remote starts. On a wide web screen
       // they are a sidebar: its footer (shown there only) hides it, and the menu button in the page's header brings it
       // back.
-      if not tv
-        nav
-          row role="tablist" testId="tabs" display=(wideWeb and navHidden ? "none" : "flex")
-            button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home")
-              testId="tab-home" flex=1
-              image "symbol:home"
-              text "Home"
-            // A friend the owner didn't give Live TV (Jellyfin refuses them): hidden, not removed, as the tab bar needs.
-            button role="tab" aria-controls="panel-live" aria-selected=(nav.tab == "live") press=pick("live")
-              testId="tab-live" flex=1 display=(liveTab ? "flex" : "none")
-              image "symbol:radio"
-              text "Live TV"
-            button role="tab" aria-controls="panel-search" aria-selected=(nav.tab == "search") press=pick("search")
-              testId="tab-search" flex=1
-              image "symbol:search"
-              text "Search"
-            button role="tab" aria-controls="panel-mylist" aria-selected=(nav.tab == "mylist") press=pick("mylist")
-              testId="tab-mylist" flex=1
-              image "symbol:heart"
-              text "My list"
-          footer display=(wideWeb and not navHidden ? "flex" : "none") padding="8px 12px"
-            button press=toggleNav buttonStyle="plain" testId="nav-hide" aria-label="Hide the menu"
-              image "symbol:menu"
-              text "Hide menu"
+      nav
+        row role="tablist" testId="tabs" display=(wideWeb and navHidden ? "none" : "flex")
+          button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home")
+            testId="tab-home" flex=1
+            image "symbol:home"
+            text "Home"
+          // A friend the owner didn't give Live TV (Jellyfin refuses them): hidden, not removed, as the tab bar needs.
+          button role="tab" aria-controls="panel-live" aria-selected=(nav.tab == "live") press=pick("live")
+            testId="tab-live" flex=1 display=(liveTab ? "flex" : "none")
+            image "symbol:radio"
+            text "Live TV"
+          button role="tab" aria-controls="panel-search" aria-selected=(nav.tab == "search") press=pick("search")
+            testId="tab-search" flex=1
+            image "symbol:search"
+            text "Search"
+          button role="tab" aria-controls="panel-mylist" aria-selected=(nav.tab == "mylist") press=pick("mylist")
+            testId="tab-mylist" flex=1
+            image "symbol:heart"
+            text "My list"
+        footer display=(wideWeb and not navHidden ? "flex" : "none") padding="8px 12px"
+          button press=toggleNav buttonStyle="plain" testId="nav-hide" aria-label="Hide the menu"
+            image "symbol:menu"
+            text "Hide menu"
       // The friends' address with no session, over everything else: their invite first (friends never get a password);
       // a name and password only when asked for (one the owner made for a Jellyfin app), and always on a TV's remote.
       if signingIn and top(nav).name != "settings" and top(nav).name != "join"
         column position="absolute" inset=0 background-color="-exact-background" testId="signin"
           list appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
-            if tv and pairCode.code != ""
-              section
-                header
-                  text "Sign in with your phone" role="heading" aria-level=1 font="-exact-title2"
+            section
+              header
+                text "Join mimir tv" role="heading" aria-level=1 font="-exact-title2"
+              row
+                input value=joinText input=editJoin submit=joinPasted placeholder="Paste your invite"
+                  autocapitalize="none" autocorrect="off" spellcheck=false aria-label="Invite" testId="sign-invite-text"
+                  flex=1 min-width=0
+              row
+                button press=joinPasted testId="sign-invite-go" disabled=(joinText.trim() == "" or pending(joined))
+                  text (pending(joined) ? "Joining…" : "Join")
+              if joinError != ""
                 row
-                  text pairCode.code font="-exact-large-title" testId="pair-code"
-                footer
-                  text "On your phone, open mimir tv › Settings › Sign in a TV, and type this code."
-            if not tv
-              section
-                header
-                  text "Join mimir tv" role="heading" aria-level=1 font="-exact-title2"
-                row
-                  input value=joinText input=editJoin submit=joinPasted placeholder="Paste your invite"
-                    autocapitalize="none" autocorrect="off" spellcheck=false aria-label="Invite" testId="sign-invite-text"
-                    flex=1 min-width=0
-                row
-                  button press=joinPasted testId="sign-invite-go" disabled=(joinText.trim() == "" or pending(joined))
-                    text (pending(joined) ? "Joining…" : "Join")
-                if joinError != ""
-                  row
-                    text joinError color="-exact-system-red" font="-exact-footnote" testId="sign-invite-error"
-                footer
-                  text "Open the link in your invite on this device, or paste the whole invite here. Turn on Tailscale first."
-            if tv or passwordForm
+                  text joinError color="-exact-system-red" font="-exact-footnote" testId="sign-invite-error"
+              footer
+                text "Open the link in your invite on this device, or paste the whole invite here. Turn on Tailscale first."
+            if passwordForm
               section
                 header
                   text "Sign in to mimir tv" role="heading" aria-level=1 font="-exact-title2"
@@ -2206,10 +1882,7 @@ component App
                 if signError != ""
                   text signError color="-exact-system-red" font="-exact-footnote" testId="sign-error"
             section
-              if tv
-                button press=openJoin testId="sign-join"
-                  text "Join with an Invite"
-              else if not passwordForm
+              if not passwordForm
                 button press=openPassword testId="sign-password-open"
                   text "Sign in with a password"
               button press=openSettings testId="sign-settings"
@@ -2249,28 +1922,6 @@ component Poster
         text card.sub font="-exact-caption1" color="-exact-secondary-label" white-space="nowrap" overflow="hidden"
           text-overflow="ellipsis"
 
-// A poster on the TV: no words under it (the focused title shows large above the rows); the one the remote is on
-// grows with a white ring, the others dim.
-component TvPoster
-  props
-    card: Card
-    testId: string
-    focused: action
-    opened: action
-    first: bool
-  view
-    // A button, not a link: the remote's Select presses what has the focus, and a link has no press.
-    box press=opened role="link" testId=testId aria-label=card.title focusin=focused autofocus=first flex-shrink=0 border-radius=12 padding=4 opacity=0.6
-      :focus-visible
-        opacity=1
-        scale=1.1
-        box-shadow="0 0 0 4px #ffffff"
-      column width="9rem" gap=4
-        image card.thumb alt="" width="100%" aspect-ratio=(card.live ? "4/3" : "2/3") object-fit=(card.live ? "contain" : "cover")
-          border-radius=10 background-color="-exact-secondary-background"
-        if card.progress > 0
-          row height=4 border-radius=2 background-color="-exact-tertiary-fill"
-            row width=`${card.progress}%` height=4 border-radius=2 background-color="AccentColor"
 
 // A stream source's poster: a folder opens its listing; a video Jellyfin has opens its title page; any other plays,
 // added to Jellyfin as it starts. page, show and showTitle say where it was found ("-": nowhere in particular).
@@ -2334,9 +1985,8 @@ component ChannelRow
     channel: Channel
     href: string
     heart: action
-    tv: bool
   view
-    row align-items="center" gap=8 padding=(tv ? "6px 48px" : "6px 8px 6px 16px")
+    row align-items="center" gap=8 padding="6px 8px 6px 16px"
       link href=href testId=`ch-${channel.id}` aria-label=channel.name flex=1 min-width=0
         row gap=12 align-items="center"
           image channel.thumb alt="" width=56 height=56 object-fit="contain" border-radius=8 flex-shrink=0
@@ -2376,18 +2026,15 @@ component IconAction
     testId: string
     iconId: string
     tint: string
-    tv: bool
   view
-    column align-items="center" gap=6 flex-shrink=0 width=(tv ? 96 : 48)
-      button press=press testId=testId aria-label=label appearance="none" width=(tv ? 64 : 48) height=(tv ? 64 : 48)
+    column align-items="center" gap=6 flex-shrink=0 width=48
+      button press=press testId=testId aria-label=label appearance="none" width=48 height=48
         border-radius="50%" display="flex" align-items="center" justify-content="center" border-width=0 padding=0
         background-color="-exact-tertiary-fill" color="-exact-label"
         :focus-visible
           scale=1.1
           box-shadow="0 0 0 4px #ffffff"
-        image icon testId=iconId width=(tv ? 30 : 22) height=(tv ? 30 : 22) color=tint
-      if tv
-        text label font="-exact-footnote" color="-exact-secondary-label" text-align="center" line-clamp=2
+        image icon testId=iconId width=22 height=22 color=tint
 
 // The same, for an on or off choice (watched, My list): it says which in its pressed state.
 component IconToggle
@@ -2399,18 +2046,15 @@ component IconToggle
     testId: string
     iconId: string
     tint: string
-    tv: bool
   view
-    column align-items="center" gap=6 flex-shrink=0 width=(tv ? 96 : 48)
-      button press=press testId=testId aria-label=label aria-pressed=on appearance="none" width=(tv ? 64 : 48)
-        height=(tv ? 64 : 48) border-radius="50%" display="flex" align-items="center" justify-content="center"
+    column align-items="center" gap=6 flex-shrink=0 width=48
+      button press=press testId=testId aria-label=label aria-pressed=on appearance="none" width=48
+        height=48 border-radius="50%" display="flex" align-items="center" justify-content="center"
         border-width=0 padding=0 background-color="-exact-tertiary-fill" color="-exact-label"
         :focus-visible
           scale=1.1
           box-shadow="0 0 0 4px #ffffff"
-        image icon testId=iconId width=(tv ? 30 : 22) height=(tv ? 30 : 22) color=tint
-      if tv
-        text label font="-exact-footnote" color="-exact-secondary-label" text-align="center" line-clamp=2
+        image icon testId=iconId width=22 height=22 color=tint
 
 // A channel in Live TV's Continue watching: its logo, its name and what is on now; tap plays it, a long press
 // offers to remove it.

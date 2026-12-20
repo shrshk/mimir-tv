@@ -18,7 +18,7 @@ app link set, also the app's install link and the same join link for the app (mi
 optional steps for a TV: the Jellyfin server, Quick Connect, and the friends' /tv page where the code is typed. The code is random, kept hashed, works once and ends after 7 days
 or when a new one is made. POST /api/join at the friend door takes it: a fresh random password goes on the account
 (nobody ever sees it) and the friend's phone gets a session. A friend's TV signs in with a code typed on that phone
-(tvlink.py).
+(tv/codes.py).
 """
 
 import hashlib

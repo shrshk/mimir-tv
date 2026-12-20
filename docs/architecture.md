@@ -18,7 +18,7 @@ flowchart LR
   end
   subgraph tv["Android TV or Fire TV (no Tailscale)"]
     jftv["Wholphin<br/>(Jellyfin app)"]
-    tvapp["mimir-tv TV app<br/>(doodles and photos; ?tv=1)"]
+    tvapp["mimir-tv TV app<br/>(doodles and photos)"]
     kodi["Kodi (optional)"]
     apps_tv["Netflix, Peacock, Prime Video …"]
   end
@@ -183,17 +183,17 @@ pushes the title to the OpenClaw iPhone app; any other URL gets an ntfy-style PO
 | [badges.py](../service/mimir_tv/badges.py) | Language and app badges drawn on posters, so every Jellyfin app shows them |
 | [grouping.py](../service/mimir_tv/grouping.py) | Removes the language collections it once made (Jellyfin listed them as a library of the same titles again) |
 | [wholphin.py](../service/mimir_tv/wholphin.py) | Wholphin's home rows, written to the user's Jellyfin display preferences |
-| [tvsetup.py](../service/mimir_tv/tvsetup.py) | `mimir-tv-setup <tv>`: another TV's apps, screensaver and Wholphin sign-in |
-| [tvmessage.py](../service/mimir_tv/tvmessage.py) | A doodle or photo from the phone shown over the TV for a few seconds (the TV app's overlay) |
+| [tv/setup.py](../service/mimir_tv/tv/setup.py) | `mimir-tv-setup <tv>`: another TV's apps, screensaver and Wholphin sign-in |
+| [tv/message.py](../service/mimir_tv/tv/message.py) | A doodle or photo from the phone shown over the TV for a few seconds (the TV app's overlay) |
 | [taste.py](../service/mimir_tv/taste.py) | What was watched, 👍/👎 and the house's rules, for an assistant that recommends |
 | [backup.py](../service/mimir_tv/backup.py) | The nightly backup and its off-site copy |
 | [vault.py](../service/mimir_tv/vault.py) | Logins encrypted in the database, the key in the Keychain |
 | [mylist.py](../service/mimir_tv/mylist.py) | When each Jellyfin favourite went on My list (newest first) |
 | [streaming.py](../service/mimir_tv/streaming.py) | Where titles stream (TMDB), the app catalogue and filter, open on the TV |
-| [tv.py](../service/mimir_tv/tv.py), [kodi.py](../service/mimir_tv/kodi.py) | The TV over ADB (open Jellyfin or an app, what is on screen); Kodi's JSON-RPC |
+| [tv/](../service/mimir_tv/tv/__init__.py), [kodi.py](../service/mimir_tv/kodi.py) | The TV over ADB (open Jellyfin or an app, what is on screen); Kodi's JSON-RPC |
 | [recs.py](../service/mimir_tv/recs.py) | Recommendations (E2): each category is a TMDB discover query; the person's filters (apps, language, genre, kind, rating, years) go to TMDB; watched titles left out; a one-line why from the data |
 | [prereqs.py](../service/mimir_tv/prereqs.py) | The Setup page (`/setup`): what this Mac needs (Homebrew, uv, Jellyfin, Tailscale), checked; installs one part only on a confirmed request from the Mac itself |
 | [mcp_server.py](../service/mimir_tv/mcp_server.py) | `POST /mcp` for an assistant (OpenClaw): tools that call the app's own routes in-process; bearer token, tailnet only |
 | [jobs.py](../service/mimir_tv/jobs.py) | The scheduled jobs and the jobs page routes |
 | [static/index.html](../service/mimir_tv/static/index.html) | The whole page: phone, Mac and TV mode (`?tv=1`, remote navigation) |
-| [android/](../android/) | The TV app (the doodle and photo overlay): a WebView on mimir-tv's `?tv=1`, the address typed on first launch; mimir-tv serves its APK at `/tv/app.apk` |
+| [android/](../android/) | The TV app: only the doodle and photo overlay, no screen (Wholphin plays on the TV); mimir-tv's address is built in (`MIMIR_TV_URL`); mimir-tv serves its APK at `/tv/app.apk` |

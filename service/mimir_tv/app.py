@@ -65,10 +65,9 @@ from mimir_tv.tailnet import Identity
 from mimir_tv.taste import Taste
 from mimir_tv.taste import router as taste_router
 from mimir_tv.tv import TvError, Tvs
-from mimir_tv.tvlink import TvLink, account
-from mimir_tv.tvlink import router as tvlink_router
-from mimir_tv.tvmessage import Overlay
-from mimir_tv.tvmessage import router as tvmessage_router
+from mimir_tv.tv.codes import router as tvlink_router
+from mimir_tv.tv.message import Overlay
+from mimir_tv.tv.message import router as tvmessage_router
 from mimir_tv.vault import Vault
 from mimir_tv.wizard import allowed
 from mimir_tv.wizard import router as wizard_router
@@ -117,7 +116,6 @@ def create_app(
     hosts: list[str] | None = None,
     sessions: profiles.Sessions | None = None,
     private: Callable[[], set[str]] = set,
-    tv_apps: TvLink | None = None,
     of_house: Callable[[str], bool] | None = None,
     links: profiles.TailnetLinks | None = None,
     who: Callable | None = None,
@@ -154,24 +152,20 @@ def create_app(
         app.include_router(r)
     if sessions is not None:
         app.include_router(profiles.router(jf, sessions, private, links, who, friends_jellyfin))
-    if tv_apps is not None:
-        app.include_router(tvlink_router(tv_apps, sessions, jf))
+    if sessions is not None:
+        app.include_router(tvlink_router(jf))
 
     @app.get("/api/connectors")
     def which():
         """What is set up here (providers, Kodi, the TV): the page leaves out what is not. A callable value is read
         on each call (providers added on the Settings page show at once). A friend has none of them, only the Jellyfin
-        apps open on their own TVs (their Cast list)."""
-        apps = tv_apps.names(account()) if tv_apps else []
+        apps open on their own TVs that Jellyfin can tell to play (their TV list)."""
         if profiles.friend():
             try:
-                return {"tvs": sorted({*apps, *jf.tv_names()})}
+                return {"tvs": sorted(jf.tv_names())}
             except JellyfinError:
-                return {"tvs": apps}
-        found = {k: v() if callable(v) else v for k, v in (connectors or {}).items()}
-        if apps:  # the house's mimir tv apps listening now, beside the TVs in Settings
-            found["tvs"] = [*(found.get("tvs") or []), *(a for a in apps if a not in (found.get("tvs") or []))]
-        return found
+                return {"tvs": []}
+        return {k: v() if callable(v) else v for k, v in (connectors or {}).items()}
 
     def call(fn, *args):
         try:
@@ -483,8 +477,6 @@ def main() -> None:
     # Who calls over Tailscale (tailnet.py), and each friend profile's own Tailscale account.
     identity = Identity(lambda: settings.load(config)["house_tailscale_logins"])
     links = profiles.TailnetLinks(data / "mimir-tv.db")
-    # The mimir tv apps on TVs (tvlink.py): Play on TV goes to them first.
-    tv_apps = TvLink()
     # Friends' sign-ins (profiles.py) and the owner's admin for their accounts and invites (friends.py).
     sessions = profiles.Sessions(data / "mimir-tv.db", days=lambda: settings.load(config)["session_days"])
     private = lambda: set(settings.load(config)["private_libraries"])
@@ -516,7 +508,6 @@ def main() -> None:
             runtime=lambda tmdb_id: streaming.runtime(tmdb_id),  # made below; asked only when a page opens
             direct=lambda link: provider_link(link, port),
             why=lambda link: why_not_playing(link, port),
-            tv_apps=tv_apps,
             friend_base=lambda: settings.load(config)["friends_address"],
             cast_hours=lambda: settings.load(config)["cast_hours"],
             finder=finder,
@@ -668,7 +659,6 @@ def main() -> None:
         hosts=names,
         sessions=sessions,
         private=private,
-        tv_apps=tv_apps,
         # The home door over Tailscale: only the house's own accounts (the owner's, as this Mac's, and Settings').
         of_house=identity.of_house,
         links=links,

@@ -1,6 +1,5 @@
 import json
 import sqlite3
-import threading
 import time
 
 import httpx
@@ -15,7 +14,6 @@ from mimir_tv.mylist import ListDates
 from mimir_tv.profiles import Profile, Sessions, TailnetLinks, current
 from mimir_tv.tailnet import Caller
 from mimir_tv.tv import Tvs
-from mimir_tv.tvlink import TvLink
 
 ADMIN_KEY, FRIEND_TOKEN, KID_TOKEN = "secret-key", "friend-jf-token", "kid-jf-token"
 OWNER, FRIEND, KID = "u1", "f1", "k1"  # KID: another profile of the house (not hidden, no password)
@@ -194,7 +192,6 @@ def app(tmp_path):
     PLAY_COMMANDS.clear()
     jf = Jellyfin("http://jf", ADMIN_KEY, transport=httpx.MockTransport(fake))
     dates = ListDates(tmp_path / "m.db")
-    TV_APPS[0] = TvLink()
     NEW_PASSWORDS.clear()
     routes = router(
         jf,
@@ -204,7 +201,6 @@ def app(tmp_path):
         direct=lambda link: PROVIDER_LINK,
         friend_base=lambda: FRIENDS_ADDRESS,
         tvs=Tvs(lambda: [{"name": "Living room TV", "host": "192.0.2.10", "kind": "android"}], tmp_path / "adbkey"),
-        tv_apps=TV_APPS[0],
         hidden=lambda: {"Stream"},  # a provider's library: the owner browses it on the provider's own pages
         fetch=lambda url: '#EXTINF:-1 group-title="English · News",News 24\nhttp://tuner.example/1\n',
     )
@@ -220,7 +216,6 @@ def app(tmp_path):
         connectors={"tv": True},
         sessions=Sessions(tmp_path / "m.db"),
         private=lambda: {"Family"},
-        tv_apps=TV_APPS[0],
         of_house=lambda ip: ip == OWNER_TS,
         links=TailnetLinks(tmp_path / "m.db"),
         who={FRIEND_TS: Caller("ts-amy", "amy@example.org", False), OTHER_TS: Caller("ts-bob", "b@x.net", False)}.get,
@@ -231,7 +226,6 @@ def app(tmp_path):
 FRIEND_DOOR = {"X-Mimir-Door": "friend"}
 OWNER_TS, FRIEND_TS, OTHER_TS = "100.64.0.1", "100.101.0.7", "100.102.0.9"  # the owner's phone, a friend's, another's
 FRIENDS_ADDRESS = "https://tv.home.example.com:8920"
-TV_APPS: list = [None]  # the mimir tv apps listening on TVs (tvlink.py)
 
 
 def signed_in(c) -> dict:
@@ -490,71 +484,12 @@ def test_the_owner_casts_on_the_lan_as_before(app):
     assert r.status_code == 200 and r.json()["url"].startswith("https://lan.example/cast/")
 
 
-class TvApp:
-    """A mimir tv app on a TV: keeps /api/tv/listen open in its own thread and records what comes down it."""
-
-    def __init__(self, c, name, headers=None, acks=True):
-        self.got: list[dict] = []
-        self.linked = threading.Event()
-        self.acks = acks  # False: a link the TV left behind, which takes a play and shows nothing
-        self.thread = threading.Thread(target=self.run, args=(c, name, headers or {}), daemon=True)
-        self.thread.start()
-        assert self.linked.wait(5), "the TV app never linked"
-
-    def run(self, c, name, headers):
-        with c.stream("GET", "/api/tv/listen", params={"name": name}, headers=headers) as r:
-            for line in r.iter_lines():
-                if line == ": linked":
-                    self.linked.set()
-                elif line.startswith("data: "):
-                    self.got.append(json.loads(line[6:]))
-                    if self.acks:  # as the app does the moment a play comes
-                        c.post("/api/tv/ack", json={"id": self.got[-1]["id"]}, headers=headers)
-                    return
-
-    def wait(self) -> list[dict]:
-        self.thread.join(5)
-        return self.got
-
-
-def test_play_on_tv_at_home_plays_in_the_tvs_jellyfin_app_even_with_the_mimir_tv_app_listening(app):
+def test_play_on_tv_at_home_plays_in_the_tvs_jellyfin_app(app):
     # Wholphin (here the Jellyfin app's session) plays at home; the mimir tv app only draws doodles (2026-12-19).
     c, _ = app
-    tv = TvApp(c, "Living room TV")
     r = c.post("/api/jf/tv", json={"id": FILM, "tv": "Living room TV"})
     assert r.status_code == 200, r.text
     assert [cmd[2] for cmd in PLAY_COMMANDS] == [FILM]
-    assert tv.got == []
-
-
-def test_a_friends_tv_signs_in_with_a_code_typed_on_their_phone_and_only_they_reach_it(app):
-    c, _ = app
-    friend = signed_in(c)
-    assert c.post("/api/tv/pair").status_code == 404  # only at the friend door
-    pairing = c.post("/api/tv/pair", headers=FRIEND_DOOR).json()
-    assert len(pairing["code"]) == 6
-    check = {"secret": pairing["secret"]}
-    assert c.post("/api/tv/pair/check", json=check, headers=FRIEND_DOOR).json() == {"token": ""}  # not yet typed
-    assert c.post("/api/tv-code", json={"code": pairing["code"]}, headers=friend).status_code == 200
-    r = c.post("/api/tv/pair/check", json=check, headers=FRIEND_DOOR).json()
-    assert r["token"] and r["name"] == "amy"
-    assert c.post("/api/tv/pair/check", json=check, headers=FRIEND_DOOR).json() == {"token": ""}  # once
-    tv_session = FRIEND_DOOR | {"Authorization": f"Bearer {r['token']}"}
-    assert c.get("/api/me", headers=tv_session).json() == {
-        "role": "friend",
-        "name": "amy",
-        "jellyfin": "",
-        "live": False,
-    }
-    tv = TvApp(c, "Amy's living room", tv_session)
-    assert "Amy's living room" in c.get("/api/connectors", headers=friend).json()["tvs"]
-    assert "Amy's living room" not in c.get("/api/connectors").json().get("tvs", [])  # never the owner's
-    TvApp(c, "Living room TV")  # the owner's TV app
-    r = c.post("/api/jf/tv", json={"id": FILM, "tv": "Living room TV"}, headers=friend)
-    assert r.status_code == 502  # not theirs: not found among their TVs
-    assert c.post("/api/jf/tv", json={"id": STREAM_FILM, "tv": "Amy's living room"}, headers=friend).status_code == 200
-    assert tv.wait() == [{"kind": "play", "id": STREAM_FILM}]
-    assert c.post("/api/jf/tv", json={"id": FAMILY, "tv": "Amy's living room"}, headers=friend).status_code == 404
 
 
 def test_your_library_lists_each_accounts_own_libraries(app):

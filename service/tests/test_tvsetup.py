@@ -1,9 +1,9 @@
-"""Another TV set up like the first (tvsetup.py): over ADB at its shell, and Quick Connect at Jellyfin's edge."""
+"""Another TV set up like the first (tv/setup.py): over ADB at its shell, and Quick Connect at Jellyfin's edge."""
 
 import httpx
 import pytest
 
-from mimir_tv import tvsetup
+from mimir_tv.tv import setup as tvsetup
 from mimir_tv.jellyfin import Jellyfin, JellyfinError
 from mimir_tv.tv import Tv
 

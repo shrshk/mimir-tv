@@ -137,27 +137,6 @@ test "a show's episodes say which have CC; Find CC beside several waits in line,
   clock data
   expect tree has "ep-cc-e3-has"
 
-test "on a TV, each episode's card has CC under it"
-  prefer platform tvos
-  at "/show/s1"
-  clock data
-  expect tree has "ep-cc-e1-has"
-  tap "ep-cc-e2-find"
-  clock data
-  expect tree has "ep-cc-e2-finding"
-  clock +3000
-  clock data
-  expect tree has "ep-cc-e2-has"
-
-test "on a TV, a film's page gets its subtitles beside Play"
-  prefer platform tvos
-  at "/title/m1"
-  clock data
-  tap "title-cc-find"
-  clock data
-  expect tree has "title-cc-finding"
-  expect text "title-cc-finding-pct" == "40%"
-
 test "a film with subtitles says CC on its page"
   at "/title/m5"
   clock data
@@ -593,20 +572,6 @@ test "a title comes off continue watching from home's own menu"
   expect tree missing "resume-m5"
   expect state nav.tab == "home"
 
-test "on a TV, home is four short rows for the remote, with the tabs on top"
-  prefer platform tvos
-  clock data
-  expect tree has "tv-home"
-  expect tree has "tv-resume-m5"
-  expect tree missing "src-Metropolis"
-  expect tree missing "doodle"
-  tap "tv-resume-m5"
-  clock data
-  expect tree has "desc"
-  tap "tv-back"
-  clock data
-  expect tree missing "desc"
-
 test "a stream source's row opens its whole section from see all"
   clock data
   tap "see-all-demo-0"
@@ -678,42 +643,6 @@ test "a friend's play link carries their session; sign out asks for the password
   expect tree has "signin"
   expect state me.role == "signin"
 
-test "a friend's play on TV lists only their own TV"
-  tap "settings"
-  clock settle
-  type "server" "http://127.0.0.1:8790/friend"
-  tap "save"
-  clock data
-  tap "sign-password-open"
-  type "sign-name" "ana"
-  type "sign-password" "pw"
-  tap "sign-in"
-  clock data
-  tap "list-m3"
-  clock data
-  tap "on-tv"
-  clock settle
-  expect tree has "tv-Ana's TV"
-  expect tree missing "tv-Bedroom"
-  tap "tv-Ana's TV"
-  clock data
-  expect text "tv-note" == "Playing on Ana's TV"
-
-test "on a TV, the friends' address asks to sign in with the remote"
-  prefer platform tvos
-  tap "settings"
-  clock settle
-  type "server" "http://127.0.0.1:8790/friend"
-  tap "save"
-  clock data
-  expect tree has "signin"
-  type "sign-name" "ana"
-  type "sign-password" "pw"
-  tap "sign-in"
-  clock data
-  expect tree missing "signin"
-  expect tree has "tv-resume-m5"
-
 test "at home, Settings picks another profile, asks a password only when it has one, and picks the owner again"
   clock data
   expect state me.role == "owner"
@@ -773,13 +702,6 @@ test "the owner's settings open the admin page and the guide; a friend's don't o
   clock settle
   expect tree missing "open-admin"
   expect tree missing "open-guide"
-
-test "on a TV, settings don't offer the admin page (made for a pointer)"
-  prefer platform tvos
-  clock data
-  tap "settings"
-  clock settle
-  expect tree missing "open-admin"
 
 test "on the Wi-Fi, not the tailnet, Friends says mimir-tv refused this device, not that it didn't answer"
   tap "settings"
@@ -878,7 +800,7 @@ test "a friend's invite link joins them, and they sign in their TV with its code
   tap "settings"
   clock settle
   clock data
-  expect text "tv-code-help" == "On your TV, open mimir tv, or Quick Connect in a Jellyfin app with the server https://jellyfin.home.example.com:8920, and type the code it shows here."
+  expect text "tv-code-help" == "In Wholphin or another Jellyfin app on your TV, type the server https://jellyfin.home.example.com:8920, choose Quick Connect, and type the code it shows here."
   type "tv-code" "999999"
   tap "tv-code-go"
   clock data
@@ -925,33 +847,6 @@ test "a pasted message that isn't an invite, or an invite already used, says so"
   clock data
   expect text "join-error" == "This invite was used or has ended. Ask for a new one."
   expect state server == ""
-
-test "on a TV, a phone's Play on TV opens the player on that TV"
-  prefer platform tvos
-  clock data
-  tap "settings"
-  clock settle
-  type "tv-name" "Test TV"
-  clock data
-  clock +10
-  clock data
-  expect state stream.url == "http://127.0.0.1:8790/api/jf/play/m1"
-  expect state tvAcked.ok == true
-
-test "on a TV at the friends' address, a code typed on the friend's phone signs it in"
-  prefer platform tvos
-  tap "settings"
-  clock settle
-  type "server" "http://127.0.0.1:8790/friend"
-  tap "save"
-  clock data
-  expect text "pair-code" == "246810"
-  clock +3000
-  clock data
-  clock +3000
-  clock data
-  expect state me.role == "friend"
-  expect tree missing "signin"
 
 test "Home lists your libraries, and a library opens its titles"
   clock data
@@ -1033,37 +928,6 @@ test "a title that won't play says why over the player"
   expect text "play-why" == "The source no longer has this episode. If it comes back, it plays again."
   request POST "/api/test/gone/-" expect 204
 
-test "on a TV, the player has the whole screen"
-  prefer platform tvos
-  clock data
-  expect tree has "tabs"
-  tap "tv-resume-m5"
-  clock data
-  tap "play"
-  clock settle
-  expect state stream.url == "http://127.0.0.1:8790/api/jf/play/m5"
-  expect tree missing "tabs"
-
-test "on a TV, the title page's CC is a button that turns subtitles on for the player"
-  prefer platform tvos
-  clock data
-  tap "tv-resume-m5"
-  clock data
-  expect tree has "cc-off"
-  tap "title-cc"
-  clock data
-  expect tree has "cc-on"
-  tap "play"
-  clock data
-  expect text "cc-line" == "Hello there"
-
-test "on a TV, an episode in Continue watching opens its show"
-  prefer platform tvos
-  clock data
-  tap "tv-resume-e2"
-  clock data
-  expect state series.id == "s1"
-
 test "an old copy of a show that no longer plays is removed from its alert"
   clock data
   tap "alerts"
@@ -1087,33 +951,6 @@ test "seen alerts are dismissed one at a time or all at once"
   clock data
   expect tree missing "alert-list"
   expect tree missing "alerts"
-
-test "on a TV, alerts and settings sit at the right of the tab row, on every tab"
-  prefer platform tvos
-  clock data
-  tap "tab-search"
-  clock data
-  tap "alerts"
-  clock data
-  expect tree has "alert-list"
-  tap "tab-mylist"
-  clock data
-  tap "settings"
-  clock settle
-  expect tree has "server"
-
-test "on a TV, an episode with no picture of its own shows the show's poster with its number"
-  prefer platform tvos
-  clock data
-  tap "tv-resume-e2"
-  clock data
-  expect state series.id == "s1"
-  expect tree has "tv-episodes"
-  tap "season-2"
-  clock data
-  expect tree has "ep-art-e4"
-  expect text "ep-art-e4" == "S2 E1"
-  expect tree has "ep-e4"
 
 test "a friend's device on Tailscale signs in by its account with no password; elsewhere the screen asks"
   clock data

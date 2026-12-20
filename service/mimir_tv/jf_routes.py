@@ -27,7 +27,6 @@ from mimir_tv.profiles import bearer, current, friend, who
 from mimir_tv.streaming import APPS
 from mimir_tv.subtitles import Finder
 from mimir_tv.tv import TvError, Tvs, aimed, tv_address
-from mimir_tv.tvlink import TvLink, account
 
 FOLDERS = {"CollectionFolder", "Folder", "Series", "Season", "BoxSet", "UserView", "PhotoAlbum"}
 PLAYABLE = {"Movie", "Episode", "Video", "MusicVideo"}
@@ -48,7 +47,6 @@ PASS_HEADERS = ("content-type", "content-length", "content-range", "accept-range
 # A Chromecast plays what /cast/ serves for a few hours after the phone starts it (the receiver is a page from Google,
 # so it needs CORS); it plays MP4 with H.264 and AAC/MP3 as it is, anything else through Jellyfin's HLS in .ts.
 CAST_HOURS = 6
-ACK_WAIT = 5  # seconds a listening mimir tv app has to acknowledge a play before its link counts as dead
 CAST_AUDIO = {"aac", "mp3"}
 CAST_CORS = {
     "access-control-allow-origin": "*",
@@ -425,7 +423,6 @@ def router(
     runtime: Callable[[str], int] = lambda tmdb_id: 0,
     direct: Callable[[str], str | None] = lambda link: None,
     why: Callable[[str], str] = lambda link: "",
-    tv_apps: TvLink | None = None,
     friend_base: Callable[[], str] = lambda: "",
     finder: Finder | None = None,
     cast_hours: Callable[[], float] = lambda: CAST_HOURS,
@@ -435,8 +432,7 @@ def router(
     folders of the providers' live channels (their .strm files), whose channels go on My list's own playlist.
     runtime: a movie's minutes by its TMDB id, for a page Jellyfin has none for (a .strm title it has not played).
     direct: a .strm file's resolver link → the provider's freshly signed link (None when it has none), so a friend's
-    player streams a provider's title from the provider itself, not through the home upload. tv_apps: the
-    mimir tv apps listening on friends' TVs (tvlink.py), where a friend's Play on TV goes first. friend_base: the friends' address, where a friend's
+    player streams a provider's title from the provider itself, not through the home upload. friend_base: the friends' address, where a friend's
     Chromecast on Tailscale fetches what they cast. finder: CC's "Find English
     subtitles" (subtitles.py), at the home door only. why: a .strm file's resolver link → why it doesn't play now,
     in words a person can act on ("" when it plays)."""
@@ -1103,20 +1099,13 @@ def router(
 
     @api.post("/api/jf/tv")
     def on_tv(p: Play):
-        """At home: Wholphin on the TV (Jellyfin's own TV app without it). A friend: the mimir tv app on their TV if
-        it listens, else the Jellyfin app of that name. The house's TVs play in Wholphin, not the mimir tv app
-        (2026-12-19: Wholphin does everything on the TV; the TV app is kept for the doodle and photo overlay)."""
+        """At home: Wholphin on the TV (Jellyfin's own TV app without it), over ADB. A friend: Jellyfin tells the
+        Jellyfin app of that name on their own TV to play it, as their account (never a home TV, never over ADB)."""
         mine(p.id)
         item = guard(jf.item, p.id)
         if item.get("Type") not in PLAYABLE:
             raise HTTPException(400, "not a video")
-        if friend():  # never a home TV, never over ADB
-            if tv_apps:
-                sent = time.monotonic()
-                if name := tv_apps.send(account(), p.tv, {"kind": "play", "id": p.id}):
-                    if tv_apps.wait_ack(account(), p.id, sent, ACK_WAIT):
-                        return {"playing": item.get("Name")}
-                    tv_apps.drop(account(), name)  # a link the TV left behind (asleep, or its app closed)
+        if friend():
             guard(lambda: jf.play_on_tv(p.id, device=p.tv))
             return {"playing": item.get("Name")}
         host = which_tv(tvs, p.tv)

@@ -237,8 +237,6 @@ LIBRARIES = ["Movies", "Stream", "Live TV"]  # Live TV: picked like a library (f
 FRIENDS: dict[str, dict] = {"f1": {"id": "f1", "name": "Ana", "libraries": ["Movies"],
                                    "enabled": True, "mbps": 8, "last_seen": "", "invited": False}}
 INVITES = {"good-code-123": "f1"}
-# A TV's sign-in code (tvlink.py): the second check finds it typed on the phone.
-PAIR_CHECKS = [0]
 OWNER_ONLY = ("/api/alerts", "/api/tv/", "/api/iptv", "/api/live", "/api/recs", "/api/streaming")
 
 
@@ -269,19 +267,6 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST" and u.path == "/api/tailnet-sign-in":
             if not linked:
                 self.send(404, b'{"detail":"No profile is linked to this Tailscale account"}', "application/json")
-                return True
-            token = f"t-{len(SESSIONS) + 1}"
-            SESSIONS.add(token)
-            self.json({"token": token, "name": "Ana"})
-            return True
-        if method == "POST" and u.path == "/api/tv/pair":
-            PAIR_CHECKS[0] = 0
-            self.json({"code": "246810", "secret": "pair-secret-1"})
-            return True
-        if method == "POST" and u.path == "/api/tv/pair/check":
-            PAIR_CHECKS[0] += 1
-            if PAIR_CHECKS[0] < 2:
-                self.json({"token": ""})
                 return True
             token = f"t-{len(SESSIONS) + 1}"
             SESSIONS.add(token)
@@ -396,24 +381,6 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def listen(self, name: str) -> None:
-        """A TV app waiting for Play on TV (tvlink.py): a TV named "Test TV" gets a play of m1 at once."""
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.end_headers()
-        try:
-            self.wfile.write(b": linked\n\n")
-            if name == "Test TV":
-                self.wfile.write(b'data: {"kind": "play", "id": "m1"}\n\n')
-            self.wfile.flush()
-            for _ in range(120):
-                time.sleep(1)
-                self.wfile.write(b": keep-alive\n\n")
-                self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError):
-            pass
-
     def send(self, code: int, body: bytes, kind: str, extra: dict | None = None) -> None:
         self.send_response(code)
         self.send_header("Content-Type", kind)
@@ -437,8 +404,6 @@ class Handler(BaseHTTPRequestHandler):
         p = u.path
         if p == "/api/tv/overlay":  # the TV has the overlay app, unless the address names /nooverlay
             return self.json({"ready": not self.no_overlay})
-        if p == "/api/tv/listen":
-            return self.listen(q.get("name", ""))
         if p == "/api/jf/home":
             return self.json({
                 "resume": [x for x in [film(FILMS[4], 35), episode(EPISODES[1], 60)] if x["id"] not in FORGOTTEN],
@@ -621,9 +586,6 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/alerts/dismiss":
             DISMISSED.update(json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")["ids"])
             return self.send(204, b"", "application/json")
-        if self.path == "/api/tv/ack":  # the TV app got a play: only a well-formed one counts
-            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
-            return self.json({}) if body.get("id") else self.send(422, b"{}", "application/json")
         if self.path in (f"/api/p/{SRC}/jellyfin/video", f"/api/p/{SRC}/jellyfin"):
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
             ADDED.append({"path": self.path.rsplit("/", 1)[1]} | body)

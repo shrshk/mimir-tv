@@ -1,7 +1,7 @@
 # mimir tv drawing (the TV's overlay)
 
 Draws the phone's doodles and photos over whatever is on the TV, then lets go. That is all it does: browsing and
-playing on the TV are the mimir tv app's ([app/](../app), built for Android TV), which can't draw over other apps.
+playing on the TV are Wholphin's (a Jellyfin app for Android TV), which can't draw over other apps.
 This app has no screen and no home-screen icon; mimir-tv starts it over the TV's network debugging when a message
 comes, and it stops by itself after a quiet spell. Without it, the phone's Draw on the TV says it is still being built.
 
