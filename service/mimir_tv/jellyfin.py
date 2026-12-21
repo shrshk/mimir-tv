@@ -64,9 +64,12 @@ class Jellyfin:
             return params
         return (params or {}) | {"userId": p.id}
 
-    def _call(self, method: str, path: str, params: dict | None = None, body: dict | None = None):
+    def _call(
+        self, method: str, path: str, params: dict | None = None, body: dict | None = None, timeout: float | None = None
+    ):
+        extra = {"timeout": httpx.Timeout(timeout, pool=10)} if timeout else {}
         try:
-            r = self.http.request(method, path, params=self._named(params), json=body, headers=self._as())
+            r = self.http.request(method, path, params=self._named(params), json=body, headers=self._as(), **extra)
         except httpx.HTTPError as e:
             raise JellyfinError(f"Jellyfin not reachable: {e}") from e
         if r.status_code >= 400:
@@ -234,6 +237,8 @@ class Jellyfin:
         return (self._call("GET", "/Items", params | {"userId": self.user()}) or {}).get("TotalRecordCount", 0)
 
     # A live channel's stream as HLS with H.264/AAC in .ts: what Safari, the iPhone app and a Chromecast all play.
+    PROBE_WAIT = 5  # seconds play waits for Jellyfin to read a stream film's details
+
     LIVE_PROFILE = {
         "MaxStreamingBitrate": 8000000,
         "DirectPlayProfiles": [],
@@ -264,8 +269,9 @@ class Jellyfin:
 
     def probe(self, item_id: str) -> None:
         """Has Jellyfin read a video's streams and length, which it keeps. It never reads a .strm's link by itself, and
-        without a length its HLS is a live (EVENT) playlist that players cannot seek."""
-        self._call("POST", f"/Items/{item_id}/PlaybackInfo", {"userId": self.user()}, {})
+        without a length its HLS is a live (EVENT) playlist that players cannot seek. Jellyfin sometimes never answers
+        (2026-12-20), and the phone's player gives up on a link after about 30 s, so this waits PROBE_WAIT at most."""
+        self._call("POST", f"/Items/{item_id}/PlaybackInfo", {"userId": self.user()}, {}, timeout=self.PROBE_WAIT)
 
     def libraries_of(self, item_id: str) -> list[tuple[str, str]]:
         """An item's libraries (id, name), read as the owner: Jellyfin names an item's library among its ancestors

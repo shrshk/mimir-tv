@@ -400,6 +400,9 @@ def on_apps(item: dict) -> list[dict]:
     return [{"name": app.name, "url": f"/api/streaming/go?{go}"}]
 
 
+REUSE_SECONDS = 10  # a channel's stream play opened is used again this long (see play)
+
+
 def live_source(item_id: str, url: str) -> str:
     """Jellyfin's link for a live channel's stream, as a path under /jf/ (which adds the key): its own key taken out,
     the channel's id in the plain form /jf/ passes."""
@@ -844,6 +847,8 @@ def router(
             for i in guard(jf.recent_episodes, max(1, min(days, 30)))
         ]
 
+    opened: dict[str, tuple[float, str]] = {}  # channel → when play opened its stream, and the stream's link
+
     def probed(item: dict) -> dict:
         """The item with its streams and length: a stream source's film or episode is probed on its first play."""
         if not unprobed(item):
@@ -870,7 +875,13 @@ def router(
         if friend():
             return friend_play(item, request)
         if item.get("Type") == "TvChannel":
-            return RedirectResponse("/jf/" + live_source(id, guard(jf.live_stream, id)), 302)
+            # The phone asks for a channel's link twice at once (the player's header check, then the video): each
+            # ask opened the channel's stream again, and Jellyfin kept every one open. A stream opened in the last
+            # few seconds is used again.
+            now = time.monotonic()
+            if id not in opened or now - opened[id][0] >= REUSE_SECONDS:
+                opened[id] = (now, "/jf/" + live_source(id, guard(jf.live_stream, id)))
+            return RedirectResponse(opened[id][1], 302)
         if item.get("Type") not in PLAYABLE:
             raise HTTPException(400, "not a video")
         if dates and item.get("SeriesId"):  # a show watched again is back on Next up

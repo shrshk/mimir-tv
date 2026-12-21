@@ -94,16 +94,23 @@ WATCHED_CHANNELS: list[str] = []  # channels in Jellyfin's resume list, the last
 PHONE_APP = {"Id": "phone", "Client": "Jellyfin iOS", "SupportsRemoteControl": True, "PlayableMediaTypes": ["Video"]}
 SUBTITLE_EVENTS: dict[tuple[str, str], list[dict]] = {}  # (item, track index) → Jellyfin's Stream.js TrackEvents
 SUBTITLE_FETCHES: list[tuple[str, str]] = []
+LIVE_OPENS: list[str] = []  # each live stream Jellyfin opened (its channel)
+HUNG_PROBES: dict[str, list[float]] = {}  # items whose probe Jellyfin never answers → how long each caller waited
 
 
 def fake(request: httpx.Request) -> httpx.Response:
     p, q = request.url.path, request.url.params
+    hung = next((i for i in HUNG_PROBES if p == f"/Items/{i}/PlaybackInfo"), None)
+    if hung:  # Jellyfin hangs on it: the caller gets nothing back for as long as it waits
+        HUNG_PROBES[hung].append(request.extensions["timeout"]["read"])
+        raise httpx.ReadTimeout("no answer", request=request)
     if p == f"/Items/{UNMEASURED}/PlaybackInfo" and request.method == "POST":  # Jellyfin probes a .strm's link
         assert q["userId"] == "u1"
         ITEMS[UNMEASURED] = item(UNMEASURED, "Stream Film", "Movie")  # and keeps what it found: MP4, H.264/AAC, 60 min
         return httpx.Response(200, json={"MediaSources": ITEMS[UNMEASURED]["MediaSources"]})
     if p == "/Items/" + "9" * 32 + "/PlaybackInfo" and request.method == "POST":  # a channel: Jellyfin opens its stream
         assert q["AutoOpenLiveStream"] == "true"
+        LIVE_OPENS.append("9" * 32)
         live = "99999999-9999-9999-9999-999999999999"
         url = f"/videos/{live}/master.m3u8?DeviceId=d&MediaSourceId=ms&VideoCodec=h264&ApiKey=secret-key&LiveStreamId=ls_1"
         return httpx.Response(200, json={"MediaSources": [{"Id": "ms", "TranscodingUrl": url}], "PlaySessionId": "ps"})
@@ -449,6 +456,33 @@ def test_a_stream_film_jellyfin_never_probed_plays_with_its_length_so_it_seeks(t
     assert loc.startswith(f"/jf/Videos/{UNMEASURED}/stream?static=true")
     monkeypatch.setitem(ITEMS, UNMEASURED, unprobed)
     assert c.post("/api/jf/cast", json={"id": UNMEASURED}).json()["type"] == "video/mp4"
+
+
+def test_a_stream_film_whose_probe_hangs_plays_through_hls_before_the_phone_gives_up(tmp_path, monkeypatch):
+    # Jellyfin sometimes never answers a .strm film's probe (Michael, Dune: 2026-12-20). The phone's player gives up
+    # on a link after about 30 s, so play stops waiting after a few seconds and plays Jellyfin's HLS of it.
+    unprobed = item(UNMEASURED, "Stream Film", "Movie", container="strm") | {"RunTimeTicks": None}
+    unprobed["MediaSources"][0]["MediaStreams"] = []
+    monkeypatch.setitem(ITEMS, UNMEASURED, unprobed)
+    monkeypatch.setitem(HUNG_PROBES, UNMEASURED, [])
+    _, c, _ = setup(tmp_path)
+    loc = c.get(f"/api/jf/play/{UNMEASURED}", follow_redirects=False).headers["location"]
+    assert loc.startswith(f"/jf/Videos/{UNMEASURED}/master.m3u8")
+    assert HUNG_PROBES[UNMEASURED] and max(HUNG_PROBES[UNMEASURED]) <= 5
+
+
+def test_the_phone_asking_twice_for_a_channel_opens_its_stream_once(tmp_path, monkeypatch):
+    # The phone's player asks for the link twice at once; each ask opened a stream, and Jellyfin kept every one open.
+    LIVE_OPENS.clear()
+    _, c, _ = setup(tmp_path)
+    ch = "9" * 32
+    first = c.get(f"/api/jf/play/{ch}", follow_redirects=False).headers["location"]
+    again = c.get(f"/api/jf/play/{ch}", follow_redirects=False).headers["location"]
+    assert again == first and LIVE_OPENS == [ch]
+    later = time.monotonic() + 11  # a new play after a while opens it anew
+    monkeypatch.setattr("mimir_tv.jf_routes.time.monotonic", lambda: later)
+    c.get(f"/api/jf/play/{ch}", follow_redirects=False)
+    assert LIVE_OPENS == [ch, ch]
 
 
 def test_a_live_channel_plays_through_the_live_stream_jellyfin_opens_for_it(tmp_path):
