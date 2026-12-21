@@ -230,12 +230,13 @@ test "a source's show opens its seasons, and an episode is added through its sho
   clock data
   expect state playing.id == "e2"
 
-test "a live channel in my list plays at once"
+test "a live channel in my list plays at once, with no Find CC: a channel has no subtitles to find"
   clock data
   tap "live-c1"
   clock data
   expect state playing.id == "c1"
   expect tree has "video"
+  expect tree missing "cc-find"
 
 test "a show opens its episodes: the next one to play, the season it is in, and what is watched"
   clock data

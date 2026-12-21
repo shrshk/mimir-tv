@@ -163,6 +163,8 @@ async function stream(base: string, id: string) {
     title: t?.title ?? '',
     sub: t?.show_title || t?.sub || '',
     art: at(base, t?.thumb ?? ''),
+    // A live channel has no subtitle file to find, so the player shows no Find CC.
+    live: t?.type === 'TvChannel',
   };
 }
 

@@ -485,6 +485,9 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(1.0)
             if q.get("id") == "m4":  # a page mimir-tv fails to answer
                 return self.send(502, b"{}", "application/json")
+            ch = next((c for c in CHANNELS if c[0] == q.get("id")), None)
+            if ch:  # a live channel's page, as the real server answers it
+                return self.json({"id": ch[0], "title": ch[1], "type": "TvChannel", "sub": "Live TV", "thumb": ""})
             f = by_id.get(q.get("id", ""))
             e = next((e for e in EPISODES if e[0] == q.get("id")), None)
             if e:  # an episode's page: its show, and no cast or genres here

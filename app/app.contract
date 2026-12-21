@@ -202,6 +202,7 @@ shape Stream
   title: string
   sub: string
   art: string
+  live: bool
 
 // CC (jf_routes.subtitle_tracks): one of a title's subtitle choices, and a line of it with its time (seconds).
 shape SubTrack
@@ -497,7 +498,7 @@ component App
   resource finds = loadFinds(base, findsTick) when base != "" and not friend and (isTitle(top(nav).name) or isShow(top(nav).name)) as shape SubFind[] else empty()
   mutation pageFind as shape SubFind refreshes finds
   derive findsActive = finds.filter(x => x.state == "searching" or x.state == "syncing" or x.state == "queued").length > 0
-  derive canFind = ccTracks.length == 0 and not friend and playing.id != "" and not failed(ccTracks)
+  derive canFind = ccTracks.length == 0 and not friend and playing.id != "" and not playing.live and not failed(ccTracks)
   resource upNext = loadNext(base, playing.id) when isPlayer(top(nav).name) and playing.id != "" as shape NextUp else empty()
   derive nextIn = max(0, 10 - floor((now - endedAt) / 1000))
   task nextTimer when finished
