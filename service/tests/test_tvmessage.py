@@ -3,6 +3,7 @@ import threading
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from mimir_tv.tv.message import PHOTO_FOR, SESSION, Overlay, router
 
@@ -35,6 +36,20 @@ def test_the_app_on_the_home_wifi_can_send_and_nobody_outside_can():
     assert v6.post("/api/tv/send", json=clear).status_code == 202
     assert direct.post("/api/tv/send", json=clear).status_code == 403
     assert home.post("/api/tv/photo", content=b"\xff\xd8", headers={"Content-Type": "image/jpeg"}).status_code == 202
+
+
+def test_the_home_wifi_can_send_through_uvicorns_proxy_headers_as_it_runs():
+    """uvicorn (as mimir-tv runs it) already puts Caddy's X-Forwarded-For address in place of the peer: the phone on
+    the home Wi-Fi arrives as 192.168.x, not as this Mac (2026-12-21: every home Wi-Fi draw got 403)."""
+    app = FastAPI()
+    app.include_router(router(Overlay(clock=Clock())))
+    served = ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1")  # uvicorn.run's default
+    clear = {"message": {"kind": "clear"}}
+    home = TestClient(served, client=("127.0.0.1", 5000), headers={"X-Forwarded-For": "192.168.1.30"})
+    outside = TestClient(served, client=("127.0.0.1", 5000), headers={"X-Forwarded-For": "192.0.2.30"})
+    assert home.post("/api/tv/send", json=clear).status_code == 202
+    assert home.get("/api/tv/overlay").status_code == 200
+    assert outside.post("/api/tv/send", json=clear).status_code == 403
 
 
 def test_only_your_devices_can_send_and_the_tv_gets_what_was_sent():

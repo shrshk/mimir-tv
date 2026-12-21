@@ -22,7 +22,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from mimir_tv.hls import from_tailnet
+from mimir_tv.hls import caller_ip, from_tailnet
 
 SESSION = 20  # seconds of quiet that end a session (its replay is dropped)
 REPLAY = 2000  # events kept for a late TV
@@ -129,11 +129,11 @@ class Overlay:
 
 
 def on_home_wifi(peer: str, forwarded: str | None) -> bool:
-    """A device on the home network, as Caddy saw it (the peer is this Mac; Caddy replaces any X-Forwarded-For sent)."""
-    if peer not in ("127.0.0.1", "::1") or not forwarded:
-        return False
+    """A device on the home network, as Caddy saw it (see caller_ip). uvicorn, as mimir-tv runs it, has already put
+    Caddy's X-Forwarded-For address in place of the peer, so the peer is the phone itself there; mimir-tv listens on
+    this Mac only, so only Caddy reaches it. This Mac with no Caddy in front is not a phone."""
     try:
-        addr = ipaddress.ip_address(forwarded.split(",")[0].strip())
+        addr = ipaddress.ip_address(caller_ip(peer, forwarded))
     except ValueError:
         return False
     return any(addr in net for net in HOME if net.version == addr.version)
