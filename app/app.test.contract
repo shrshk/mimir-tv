@@ -416,6 +416,39 @@ test "the heart on a channel makes it a favourite"
   clock data
   expect tree has "ch-c2"
 
+test "a heart turns on the tap, before mimir-tv answers, and quick taps all count"
+  tap "tab-search"
+  clock settle
+  tap "search"
+  clock settle
+  type "search" "sintel"
+  clock data
+  tap "hit-m7"
+  clock data
+  expect tree has "list-off"
+  tap "list"
+  expect tree has "list-on"
+  tap "list"
+  expect tree has "list-off"
+  tap "list"
+  expect tree has "list-on"
+  clock data
+  expect tree has "list-on"
+  tap "tab-mylist"
+  clock data
+  expect tree has "mine-m7"
+
+test "a channel leaves the favourites on the tap"
+  tap "tab-live"
+  clock data
+  tap "fav-filter"
+  clock data
+  expect tree has "ch-c1"
+  tap "heart-c1"
+  expect tree missing "ch-c1"
+  clock data
+  expect tree missing "ch-c1"
+
 test "live tv keeps its own continue watching of the channels played, and home keeps them out"
   tap "tab-live"
   clock data

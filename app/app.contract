@@ -526,7 +526,8 @@ component App
   mutation casted as shape Reply
   // What the note under the buttons says: a cast that failed says why (a friend's cast takes provider titles only).
   derive tvLine = failed(casted) and tvNote == `Casting to ${cast.device}` ? (friend ? "Couldn't cast. The Chromecast needs Tailscale on, signed in to your account." : "Couldn't cast. Try again.") : tvNote
-  mutation listed as shape Reply refreshes list, live
+  // Hearts turn on the tap (app.ts's overlay) and are saved in order: a quick second tap never cancels the first.
+  mutation listed as shape Reply queue refreshes list, live
   // The doodle: strokes go in order (queue), each piece of the one being drawn every 60 ms while the pen is down.
   state strokes: Stroke[] = []
   state pen = Stroke(id=0, color="#ffffff", width=0.012, points=[])
@@ -544,9 +545,9 @@ component App
   derive pageListed = list.filter(c => c.id == page.id).length > 0
   derive seriesListed = list.filter(c => c.id == series.id).length > 0
   // A stream source's show already in Jellyfin goes on My list as that title.
-  derive folderListed = folder.jfId != "" and list.filter(c => c.id == folder.jfId).length > 0
+  derive folderListed = folder.jfId == "new" or folder.jfId != "" and list.filter(c => c.id == folder.jfId).length > 0
   derive aimListed = aimJf != "" and list.filter(c => c.id == aimJf).length > 0
-  mutation sourceListed as shape SignReply refreshes list, folder, found, sources
+  mutation sourceListed as shape SignReply queue refreshes list, folder, found, sources
   derive sourceListError = pending(sourceListed) ? "" : failed(sourceListed) ? "mimir-tv didn't answer. Try again." : match sourceListed { case some(r) => r.error, case none => "" }
 
   action pick(name: string)
@@ -715,8 +716,8 @@ component App
     liveAimed = id
   action forget(id: string)
     send forgotten = forgetResume(base, id)
-  action toggleList(id: string, on: bool)
-    send listed = setListed(base, id, on)
+  action toggleList(id: string, on: bool, title: string, thumb: string, type: string)
+    send listed = setListed(base, id, on, title, thumb, type)
   // Any stream source's title on or off My list (added to Jellyfin first when it isn't there).
   action aimSource(p: string, kind: string, node: string, url: string, title: string, jf: string)
     aimP = p
@@ -1348,7 +1349,7 @@ component App
                                       RecentChannel(channel=ch, href=path("livePlayer", ch.id), aim=aimChannel(ch.id))
                               text "All channels" role="heading" aria-level=2 font="-exact-title3" padding="8px 16px 4px"
                             for ch in live.channels key=ch.id
-                              ChannelRow(channel=ch, href=path("livePlayer", ch.id), heart=toggleList(ch.id, not ch.fav))
+                              ChannelRow(channel=ch, href=path("livePlayer", ch.id), heart=toggleList(ch.id, not ch.fav, ch.name, ch.thumb, "TvChannel"))
                             if live.channels.length < live.total
                               button press=moreChannels buttonStyle="bordered" testId="more-channels" margin="12px 16px"
                                 text `Show more · ${live.total - live.channels.length} left`
@@ -1448,7 +1449,7 @@ component App
                             row gap=12 flex-wrap="wrap" align-items="center"
                               IconToggle(icon=(seriesListed ? "symbol:heart-fill" : "symbol:heart"),
                                 label=(seriesListed ? "In My list" : "Add to My list"), on=seriesListed,
-                                press=toggleList(series.id, not seriesListed), testId="show-list",
+                                press=toggleList(series.id, not seriesListed, series.title, series.thumb, "Series"), testId="show-list",
                                 iconId=(seriesListed ? "show-list-on" : "show-list-off"),
                                 tint=(seriesListed ? "-exact-platform-color(ios systemRedColor, #ff3b30)" : "-exact-label"))
                               if series.nextId != "" and tvs.length > 0
@@ -1717,7 +1718,7 @@ component App
                       scroll id=`content-${e.id}` flex=1 min-height=0 testId="folder"
                         if folder.jfId != "" or folder.episodic
                           row gap=8 padding="16px 16px 0" align-items="center" flex-wrap="wrap"
-                            button press=listFolder buttonStyle="bordered" testId="folder-list" disabled=pending(sourceListed)
+                            button press=listFolder buttonStyle="bordered" testId="folder-list" disabled=(pending(sourceListed) or folder.jfId == "new")
                               aria-pressed=folderListed
                               if folderListed
                                 image "symbol:heart-fill" -exact-tint-color="-exact-platform-color(ios systemRedColor, #ff3b30)"
@@ -1776,7 +1777,7 @@ component App
                               tint=(page.played ? "AccentColor" : "-exact-label"))
                             IconToggle(icon=(pageListed ? "symbol:heart-fill" : "symbol:heart"),
                               label=(pageListed ? "In My list" : "Add to My list"), on=pageListed,
-                              press=toggleList(page.id, not pageListed), testId="list",
+                              press=toggleList(page.id, not pageListed, page.title, page.thumb, "Movie"), testId="list",
                               iconId=(pageListed ? "list-on" : "list-off"),
                               tint=(pageListed ? "-exact-platform-color(ios systemRedColor, #ff3b30)" : "-exact-label"))
                             if not friend and page.apps.length == 0 and page.id == e.params.id

@@ -1,6 +1,6 @@
 // mimir tv's data: mimir-tv's own API (service/mimir_tv/jf_routes.py), the same routes its web page uses.
 // The server is a setting (app.json `env`): the Mac running mimir-tv on the home network, or the mock for tests.
-import type { Answer, Draw, Result, Sources } from './app.contract.d.ts';
+import type { Answer, Draw, Overlay, Result, Sources } from './app.contract.d.ts';
 
 const API = import.meta.env.MIMIR_TV_URL ?? 'http://127.0.0.1:8790';
 // Where the owner manages friends when this build's address can't (a Wi-Fi address mimir-tv refuses changes from):
@@ -523,7 +523,7 @@ const sources: Sources = {
       : await send(base, 'DELETE', `/api/jf/list?id=${encodeURIComponent(id)}`);
     return r.ok ? { ok: true, error: '' } : { ok: false, error: "Couldn't change My list. Try again." };
   },
-  setListed: async ([base, id, on]) =>
+  setListed: async ([base, id, on, _title, _thumb, _type]) =>
     on
       ? send(base, 'POST', '/api/jf/list', { id })
       : send(base, 'DELETE', `/api/jf/list?id=${encodeURIComponent(id)}`),
@@ -674,4 +674,45 @@ export const answer: Answer = async (source, args, store, storage, native) => {
     signedSession = '';  // the Keychain before the phone's first unlock: asked again on the next answer
   }
   return sources[source](args, store, storage, native);
+};
+
+// A heart turns on the tap: the change is laid over My list, Live TV and a source's folder until their next answer has
+// it. One that fails, or that the server refuses, shows the answer again.
+type Hearted = { id: string; on: boolean; title: string; thumb: string; type: string };
+export const overlay: Overlay = (source, args, answer, writes) => {
+  const hearts: Hearted[] = [];
+  let folder = answer as Result<'browseSource'>;
+  for (const w of writes) {
+    if ((w.reply as { ok: boolean } | undefined)?.ok === false) continue;
+    if (w.source === 'setListed') {
+      const [, id, on, title, thumb, type] = w.args as [string, string, boolean, string, string, string];
+      hearts.push({ id, on, title, thumb, type });
+    } else if (w.source === 'listSource') {
+      const [, , kind, node, , title, id, on] = w.args as [string, string, string, string, string, string, string, boolean];
+      if (id) hearts.push({ id, on, title, thumb: '', type: kind === 'folder' ? 'Series' : 'Movie' });
+      // Not in Jellyfin yet: it has no id until it is added.
+      else if (source === 'browseSource' && kind === 'folder' && on && node === folder.show && !folder.jfId)
+        folder = { ...folder, jfId: 'new' };
+    }
+  }
+  if (source === 'browseSource') return folder as never;
+  if (source === 'loadList') {
+    let shown = [...(answer as Card[])];
+    for (const h of hearts) {
+      const there = shown.some((c) => c.id === h.id);
+      if (!h.on) shown = shown.filter((c) => c.id !== h.id);
+      else if (!there)
+        shown.unshift({ id: h.id, title: h.title, sub: '', thumb: h.thumb, type: h.type, progress: 0,
+          live: h.type === 'TvChannel', played: false, show: '', poster: h.thumb });
+    }
+    return shown as never;
+  }
+  if (source === 'loadChannels') {
+    const page = answer as Result<'loadChannels'>;
+    const on = new Map(hearts.map((h) => [h.id, h.on]));
+    const all = page.channels.map((c) => ({ ...c, fav: on.get(c.id) ?? c.fav }));
+    const channels = args[2] ? all.filter((c) => c.fav) : all; // the favourites only
+    return { ...page, channels, total: page.total - (all.length - channels.length) } as never;
+  }
+  return undefined;
 };

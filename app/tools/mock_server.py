@@ -170,6 +170,7 @@ def show_page() -> dict:
 
 # Watched marks and My list, changed by the app's POSTs (each test starts a new mock).
 PLAYED: set[str] = set()
+SAVE = 0.7  # seconds My list takes to save a change, as a phone away from home sees it: a heart must not wait for it
 LISTED: list[str] = [f[0] for f in FILMS[:5]]
 PEOPLE = {"p1": "Cary Grant", "p2": "Audrey Hepburn"}  # Charade's cast; p1 is also in His Girl Friday
 
@@ -558,6 +559,7 @@ class Handler(BaseHTTPRequestHandler):
             WATCHED[:] = [w for w in WATCHED if w != u.path.rsplit("/", 1)[1]]
             return self.send(204, b"", "text/plain")
         if u.path == "/api/jf/list":
+            time.sleep(SAVE)
             i = parse_qs(u.query).get("id", [""])[0]
             FAVS.discard(i)
             if i in LISTED:
@@ -602,6 +604,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/jf/watched":
                 (PLAYED.add if body["on"] else PLAYED.discard)(body["id"])
                 return self.json({"played": body["on"]})
+            time.sleep(SAVE)
             if body["id"] in dict((c[0], 1) for c in CHANNELS):
                 FAVS.add(body["id"])
             elif body["id"] not in LISTED:
