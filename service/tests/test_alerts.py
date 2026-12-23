@@ -1,10 +1,10 @@
 import json
-import os
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from mimir_tv.access import Access
 from mimir_tv.alerts import ShowHealth, check_shows, router
 from mimir_tv.strm import FOLLOWED, remove_show
 from mimir_tv.strm import removed as removed_links
@@ -33,12 +33,10 @@ def show(root, title, links):
     (root / FOLLOWED).write_text(json.dumps(shows | {title: f"https://src.example/{title}"}))
 
 
-def client(tmp_path, report, media=None, after=2):
+def client(tmp_path, report, after=2):
     health = ShowHealth(tmp_path / "m.db")
-    media = media or tmp_path / "media"
-    media.mkdir(exist_ok=True)
     app = FastAPI()
-    app.include_router(router(lambda: report, media, health, failing_after=lambda: after))
+    app.include_router(router(lambda: report, Access([]), health, failing_after=lambda: after))
     return TestClient(app), health
 
 
@@ -54,7 +52,7 @@ def test_a_job_failing_twice_in_a_row_is_an_alert_with_what_to_do(tmp_path):
     alerts = c.get("/api/alerts").json()["alerts"]
     assert [a["id"] for a in alerts] == ["job:new-episodes", "job:p1-guide"]
     assert alerts[0]["title"] == "New episodes has failed 51 times in a row"
-    assert "Files and Folders" in alerts[0]["detail"] and alerts[0]["since"].startswith("2026-12-02")
+    assert "Files & Folders" in alerts[0]["detail"] and alerts[0]["since"].startswith("2026-12-02")
     assert "s3cret" not in alerts[1]["detail"] and "<link>" in alerts[1]["detail"]  # signed links never shown
 
 
@@ -70,21 +68,6 @@ def test_a_dismissed_alert_stays_away_until_it_is_fixed_and_breaks_again(tmp_pat
     assert [a["id"] for a in c.get("/api/alerts").json()["alerts"]] == ["job:guide", "job:backup"]
     assert c.post("/api/alerts/dismiss", json={"ids": ["job:guide", "job:backup"]}).status_code == 204
     assert c.get("/api/alerts").json()["alerts"] == []  # clear all
-
-
-@pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
-def test_a_media_folder_mimir_tv_cannot_write_is_an_alert(tmp_path):
-    media = tmp_path / "media"
-    media.mkdir()
-    c, _ = client(tmp_path, [], media)
-    assert c.get("/api/alerts").json()["alerts"] == []
-    media.chmod(0o500)
-    try:
-        alerts = c.get("/api/alerts").json()["alerts"]
-    finally:
-        media.chmod(0o700)
-    assert [(a["id"], a["title"]) for a in alerts] == [("media", "mimir-tv can't use the media folder")]
-    assert not any(media.iterdir())  # the check leaves nothing behind
 
 
 def test_a_followed_show_whose_episodes_all_fail_is_an_alert_until_one_plays(tmp_path):
@@ -144,7 +127,7 @@ def test_an_old_copy_of_a_show_that_no_longer_plays_can_be_removed_from_its_aler
     health = ShowHealth(tmp_path / "m.db")
     (tmp_path / "media").mkdir()
     app = FastAPI()
-    app.include_router(router(lambda: [], tmp_path / "media", health, remove_copy=lambda p, s: removed.append((p, s))))
+    app.include_router(router(lambda: [], Access([]), health, remove_copy=lambda p, s: removed.append((p, s))))
     c = TestClient(app, client=("127.0.0.1", 5000))  # this Mac
     check_shows([("p1", root)], health, lambda url: url == LIVE)
     alerts = {a["id"]: a for a in c.get("/api/alerts").json()["alerts"]}

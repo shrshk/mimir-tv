@@ -2,7 +2,7 @@
 goes away by itself once the cause is fixed:
 
 - a job that failed FAILING_AFTER times in a row (jobkit counts them), unless it is paused;
-- the media folder mimir-tv cannot read and write (macOS privacy settings, a drive gone);
+- a folder, drive or network macOS keeps from mimir-tv or Jellyfin (access.py looks; nothing here waits on one);
 - a followed show whose sampled episodes all fail to play (the source moved or dropped them): the daily show check.
 
 Signed links never appear in an alert (the same rule as the log).
@@ -20,6 +20,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from mimir_tv.access import PYTHON, Access
 from mimir_tv.strm import followed
 from mimir_tv.wizard import allowed
 
@@ -27,7 +28,6 @@ FAILING_AFTER = 2
 SAMPLE = 3  # episodes played a show, from its first, middle and last files
 SHOW_CHECK = "show-check"
 LINK = re.compile(r"\S+://\S+")
-PROBE = ".mimir-tv-check"
 
 
 def plain(error: str) -> str:
@@ -35,7 +35,7 @@ def plain(error: str) -> str:
     if "Operation not permitted" in error and "/Documents/" in error:
         return (
             "macOS is blocking mimir-tv from the media folder in Documents. On the server Mac: System Settings → "
-            "Privacy & Security → Files and Folders → python3.12 → turn on Documents Folder."
+            f"Privacy & Security → Files & Folders → {PYTHON} → turn on Documents Folder."
         )
     if "Operation not permitted" in error and "/Volumes/" in error:
         return "macOS is blocking mimir-tv from the external drive (Privacy & Security → Files and Folders)."
@@ -58,24 +58,6 @@ def job_alerts(report: Iterable[dict], after: int = FAILING_AFTER) -> list[dict]
             }
         )
     return out
-
-
-def media_alert(media_root: Path) -> dict | None:
-    """None when mimir-tv can write and read back a small file in the media folder."""
-    probe = media_root / PROBE
-    try:
-        probe.write_text("ok")
-        probe.read_text()
-        probe.unlink()
-        return None
-    except OSError as e:
-        return {
-            "id": "media",
-            "kind": "setup",
-            "title": "mimir-tv can't use the media folder",
-            "detail": plain(f"{e.strerror}: {media_root}/"),
-            "since": "",
-        }
 
 
 class ShowHealth:
@@ -250,7 +232,7 @@ class Act(BaseModel):
 
 def router(
     report: Callable[[], list[dict]],
-    media_root: Path,
+    access: Access,
     health: ShowHealth,
     failing_after: Callable[[], int] = lambda: FAILING_AFTER,
     remove_copy: Callable[[str, str], None] | None = None,
@@ -261,8 +243,7 @@ def router(
     dismissed = Dismissed(health.db)
 
     def current() -> list[dict]:
-        media = media_alert(media_root)
-        return ([media] if media else []) + job_alerts(report(), failing_after()) + health.alerts()
+        return access.alerts() + job_alerts(report(), failing_after()) + health.alerts()
 
     @api.get("/api/alerts")
     def alerts():

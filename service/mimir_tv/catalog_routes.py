@@ -11,6 +11,7 @@ import base64
 import hashlib
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -70,8 +71,10 @@ def router(
     play_app=None,
     tvs: Tvs | None = None,
     probe=length.minutes,
+    media_ready: Callable[[], bool] = lambda: True,
 ) -> APIRouter:
-    """probe: a playable link's length in minutes (the file's own, read by ffprobe)."""
+    """media_ready: whether the media folder answers (access.py); while it doesn't, nothing is marked as added.
+    probe: a playable link's length in minutes (the file's own, read by ffprobe)."""
     hls = hls or HlsRelay()
     lengths: dict[str, int] = {}  # a video's link -> its length, read once
     probing = threading.Semaphore(2)
@@ -122,6 +125,8 @@ def router(
         hit = known.get(entry["id"])
         if hit and time.monotonic() - hit[0] < 10:
             return hit[1]
+        if not media_ready():
+            return {}
         shows = {safe(title): url for title, url in followed(roots(media_root, entry["id"])["shows"]).items()}
         have = {}
         try:

@@ -213,6 +213,18 @@ def app(home, tmp_path, jellyfin, **kw):
     return TestClient(create_app(jellyfin, tmp_path / "picks", routes))
 
 
+def test_search_answers_while_macos_blocks_the_media_folder(home, cat, tmp_path, monkeypatch):
+    def held(root):
+        raise AssertionError("read the blocked folder")
+
+    monkeypatch.setattr("mimir_tv.catalog_routes.followed", held)
+    jellyfin = Jellyfin("http://jf", "key", transport=httpx.MockTransport(FakeJellyfin().handler))
+    c = app(home, tmp_path, jellyfin, media_ready=lambda: False)
+    rows = c.get("/api/p/tv1/home").json()
+    assert [(i["title"], i["jf_id"]) for i in rows[0]["items"]] == [("Heat (1995)", ""), ("Up (2009)", "")]
+    assert c.get("/api/p/tv1/search", params={"q": "heat"}).status_code == 200
+
+
 def test_routes_browse_play_and_add_to_jellyfin(home, cat, tmp_path, monkeypatch):
     jf = FakeJellyfin()
     played = []

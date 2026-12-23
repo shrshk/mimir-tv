@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 
 from mimir_tv import backup, playcheck, profiles, settings
 from mimir_tv import jobs as app_jobs
+from mimir_tv import access as macos
 from mimir_tv.alerts import SHOW_CHECK, ShowHealth, check_shows
 from mimir_tv.alerts import router as alerts_router
 from mimir_tv.catalog import CatalogError, Catalogs
@@ -572,7 +573,15 @@ def main() -> None:
     jobs = Jobs(data / "mimir-tv.db", "mimir-tv")
     routers.append(app_jobs.router(jobs, finder.active, finder.recent))
     start_backups(jobs, data, config)
-    # What needs a person (the app's Alerts): failing jobs, a media folder mimir-tv cannot use, shows that no longer play.
+    # What macOS may keep from mimir-tv or Jellyfin, looked at in the background.
+    checks = [macos.media(media_root), macos.backup_drive(lambda: settings.load(config)["backup_dir"])]
+    if key_file.exists():
+        checks.append(macos.jellyfin_media(jf, media_root))
+    if tv:
+        checks.append(macos.home_network())
+    access = macos.Access(checks, notify=post_notice)
+    access.start()
+    # What needs a person (the app's Alerts): failing jobs, what macOS blocks, shows that no longer play.
     health = ShowHealth(data / "mimir-tv.db")
 
     def remove_copy(pid: str, show: str) -> None:
@@ -592,7 +601,7 @@ def main() -> None:
     routers.append(
         alerts_router(
             jobs.report,
-            media_root,
+            access,
             health,
             failing_after=lambda: settings.load(config)["alert_after_failures"],
             remove_copy=remove_copy,
@@ -640,7 +649,18 @@ def main() -> None:
     # A provider plugin's pages, the resolver its .strm files point at, and the hourly jobs.
     start_resolver(catalogs, port, jf=jf, shows_root=lambda pid: roots(media_root, pid)["shows"])
     routers.append(
-        catalog_router(catalogs, jf, kodi, media_root, resolver, data / "thumbs", open_app, play_app=play_app, tvs=tvs)
+        catalog_router(
+            catalogs,
+            jf,
+            kodi,
+            media_root,
+            resolver,
+            data / "thumbs",
+            open_app,
+            play_app=play_app,
+            tvs=tvs,
+            media_ready=lambda: access.ready("media"),
+        )
     )
     start_provider_jobs(jobs, catalogs, jf, media_root, resolver, streaming, health)
     connectors = {

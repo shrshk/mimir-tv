@@ -79,6 +79,11 @@ class Jellyfin:
     def libraries(self) -> list[dict]:
         return self._call("GET", "/Library/VirtualFolders")
 
+    def folders(self, path: str, timeout: float) -> list[dict]:
+        """The folders in a folder of this Mac, as Jellyfin itself sees them."""
+        query = {"path": path, "includeDirectories": "true", "includeFiles": "false"}
+        return self._call("GET", "/Environment/DirectoryContents", query, timeout=timeout) or []
+
     def create_library(self, name: str, kind: str, paths: list[str]) -> None:
         options = {"PathInfos": [{"Path": p} for p in paths]}
         params = {"name": name, "collectionType": kind, "refreshLibrary": "true"}

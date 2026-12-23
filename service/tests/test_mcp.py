@@ -7,6 +7,7 @@ from jobkit import Jobs
 
 from mimir_tv import jobs as app_jobs
 from mimir_tv import wizard
+from mimir_tv.access import Access
 from mimir_tv.alerts import ShowHealth
 from mimir_tv.alerts import router as alerts_router
 from mimir_tv.app import create_app, mcp_token
@@ -256,7 +257,7 @@ def test_alerts_and_jobs_say_what_fails_without_a_signed_link(tmp_path):
     c = setup(
         tmp_path,
         extra=(
-            alerts_router(lambda: [failing], tmp_path / "media", ShowHealth(tmp_path / "h.db")),
+            alerts_router(lambda: [failing], Access([]), ShowHealth(tmp_path / "h.db")),
             app_jobs.router(jobs, lambda: finding),
         ),
     )
