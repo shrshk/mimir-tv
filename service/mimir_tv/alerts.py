@@ -20,7 +20,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from mimir_tv.access import PYTHON, Access
+from mimir_tv.access import LISTED_AS, Access
 from mimir_tv.strm import followed
 from mimir_tv.wizard import allowed
 
@@ -35,7 +35,7 @@ def plain(error: str) -> str:
     if "Operation not permitted" in error and "/Documents/" in error:
         return (
             "macOS is blocking mimir-tv from the media folder in Documents. On the server Mac: System Settings → "
-            f"Privacy & Security → Files & Folders → {PYTHON} → turn on Documents Folder."
+            f"Privacy & Security → Files & Folders → {LISTED_AS} → turn on Documents Folder."
         )
     if "Operation not permitted" in error and "/Volumes/" in error:
         return "macOS is blocking mimir-tv from the external drive (Privacy & Security → Files and Folders)."

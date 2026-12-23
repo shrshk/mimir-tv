@@ -47,13 +47,16 @@ if [ -f "$PLUGINS" ]; then
 fi
 uv tool install --force --quiet ${WITH[@]+"${WITH[@]}"} "$REPO/service"
 mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
+# With scripts/build-mac-app.sh run once, mimir-tv starts through its own signed app.
+RUN="$HOME/Applications/mimir-tv.app/Contents/MacOS/mimir-tv"
+[ -x "$RUN" ] || RUN="$HOME/.local/bin/mimir-tv"
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
     <key>Label</key><string>$LABEL</string>
-    <key>ProgramArguments</key><array><string>$HOME/.local/bin/mimir-tv</string></array>
+    <key>ProgramArguments</key><array><string>$RUN</string></array>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
     <key>StandardOutPath</key><string>$HOME/Library/Logs/mimir-tv.log</string>

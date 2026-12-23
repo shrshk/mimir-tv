@@ -88,6 +88,15 @@ def test_a_media_folder_mimir_tv_cannot_write_is_an_alert(tmp_path):
         tmp_path.chmod(0o700)
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads anywhere")
+def test_a_media_folder_that_takes_new_files_but_cannot_be_listed_is_an_alert(tmp_path):
+    tmp_path.chmod(0o300)  # what macOS does: the app's own new file works, everything else is held
+    try:
+        assert [x["id"] for x in twice(access.media(tmp_path))] == ["media"]
+    finally:
+        tmp_path.chmod(0o700)
+
+
 @pytest.mark.parametrize(
     ("answer", "alerts"),
     [

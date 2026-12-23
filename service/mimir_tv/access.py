@@ -23,7 +23,9 @@ from mimir_tv.jellyfin import Jellyfin, JellyfinError
 STUCK_AFTER = 30  # seconds without an answer: blocked (a sleeping drive needs about ten to start)
 AGAIN = 60  # seconds until a failed look is repeated; the second failure in a row is a problem
 PROBE = ".mimir-tv-check"
-PYTHON = f"python{sys.version_info.major}.{sys.version_info.minor}"  # mimir-tv's name in macOS's privacy lists
+# mimir-tv's name in macOS's privacy lists: its own app's when that started it (mac/launcher.c), else Python's.
+IN_APP = bool(os.environ.get("MIMIR_TV_APP"))
+LISTED_AS = "mimir-tv" if IN_APP else f"python{sys.version_info.major}.{sys.version_info.minor}"
 PRIVACY = "On the server Mac: click Allow if macOS asks, or open System Settings → Privacy & Security → "
 
 
@@ -118,13 +120,28 @@ class Access:
         ]
 
 
+def ask(checks: list[Check], wait: float = 6 * 3600) -> int:
+    """`mimir-tv access`: looks at everything once, so macOS asks now, and prints what works; 1 when something doesn't
+    within `wait` seconds."""
+    for c in checks:
+        c.thread = threading.Thread(target=lambda c=c: c.found.append(c.look()), daemon=True)
+        c.thread.start()
+    until = time.monotonic() + wait
+    for c in checks:
+        c.thread.join(max(0.0, until - time.monotonic()))
+        print(f"{c.id}: {(c.found[0] or 'ok') if c.found else c.stuck}", flush=True)
+    return int(any(c.found != [""] for c in checks))
+
+
 def media(root: Path) -> Check:
-    """mimir-tv can write and read back a small file in the media folder."""
-    allow = f"{PRIVACY}Files & Folders → {PYTHON} → Documents Folder."
+    """mimir-tv can list the media folder, and write and read back a small file. The list matters: macOS lets an app
+    use a file it made itself in a folder it blocks."""
+    allow = f"{PRIVACY}Files & Folders → {LISTED_AS} → Documents Folder."
 
     def look() -> str:
         probe = root / PROBE
         try:
+            os.listdir(root)
             probe.write_text("ok")
             probe.read_text()
             probe.unlink()
@@ -156,7 +173,7 @@ def jellyfin_media(jf: Jellyfin, root: Path) -> Check:
 
 def backup_drive(folder: Callable[[], str]) -> Check:
     """The backup folder can be listed. Every six hours only: a look wakes the drive."""
-    allow = f"{PRIVACY}Files & Folders → {PYTHON} → Removable Volumes."
+    allow = f"{PRIVACY}Files & Folders → {LISTED_AS} → Removable Volumes."
 
     def look() -> str:
         where = folder()
@@ -193,7 +210,7 @@ def home_network(router: Callable[[], str] = gateway, connect: Callable[[str], i
     def look() -> str:
         host = router()
         if host and (connect or knock)(host) == errno.EHOSTUNREACH:
-            return f"macOS is probably blocking it, so the TVs can't be reached. {PRIVACY}Local Network → {PYTHON}."
+            return f"macOS is probably blocking it, so the TVs can't be reached. {PRIVACY}Local Network → {LISTED_AS}."
         return ""
 
     return Check("home-network", look, "mimir-tv can't reach the home network", "The network check doesn't answer.")

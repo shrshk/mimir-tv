@@ -451,6 +451,16 @@ def main() -> None:
     faulthandler.register(signal.SIGUSR1, all_threads=True)
     config = settings.config_dir()
     cfg = settings.load(config)
+    if sys.argv[1:] == ["access"]:  # macOS asks for each permission now, not at the first backup or play
+        raise SystemExit(
+            macos.ask(
+                [
+                    macos.media(Path(cfg["media_root"])),
+                    macos.backup_drive(lambda: cfg["backup_dir"]),
+                    macos.home_network(),
+                ]
+            )
+        )
     data = Path(os.environ.get("MIMIR_TV_DATA", Path.home() / "Library/Application Support/mimir-tv"))
     data.mkdir(parents=True, exist_ok=True)
     key_file = config / "jellyfin-api-key"
