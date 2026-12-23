@@ -151,7 +151,7 @@ sequenceDiagram
 ### Jobs
 
 Each run is recorded with jobkit in `mimir-tv.db` (tables `jobkit_jobs`, `jobkit_runs`); `/jobs` shows them,
-with Pause and Run now. A job that fails twice in a row sends one notice (jobkit's notify-url: `openclaw:<phone>`
+with Pause and Run now. A job that fails twice in a row sends one notice (jobkit's notify-url: `hermes:push`
 pushes the title to the OpenClaw iPhone app; any other URL gets an ntfy-style POST).
 
 | Job | Schedule | Does |

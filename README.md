@@ -193,7 +193,7 @@ are files readable by you only.
 - **Jobs and backups**: `/jobs` lists the scheduled jobs (nightly backup and its off-site copy, new episodes, the
   whole catalogue, On my apps, each provider's own) with
   each run, Pause and Run now. A job that fails twice in a row sends one notice through
-  [jobkit](https://github.com/shrshk/jobkit): set `~/.config/jobkit/notify-url` to `openclaw:<phone>` (a push to
+  [jobkit](https://github.com/shrshk/jobkit): set `~/.config/jobkit/notify-url` to `hermes:push` (a push to
   the OpenClaw iPhone app, title only) or an ntfy-style URL. `scripts/restore-mac.sh` puts a backup back.
 - **An assistant can use it (MCP)**: `POST /mcp` lets an MCP client such as OpenClaw search, check what the TV
   shows, play on the TV, and use My list. Tools: search, whats_on_tv, play_on_tv, live_now, whats_new, trending,
