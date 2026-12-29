@@ -116,6 +116,8 @@ GONE: set[str] = set()  # titles whose video the source no longer has (a test ma
 SUBBED = {"m5", "e1"}  # titles with English subtitles (CC)
 FINDING: set[str] = set()  # titles CC's Find is looking for
 LIMITED = {"m3"}  # a title Find CC can't search today: the day's downloads are used up
+FAILED: set[str] = set()  # titles whose Find CC failed
+DOWN_NOTE = "The subtitle site didn't answer. Try again later."
 FIND_ORDER: list[str] = []  # the order searches were asked for (the server runs them one at a time)
 DONE: list[str] = []  # found during this test
 POLLED = ["0"]  # the last poll seen (the app's findsTick): a search finishes only on a new one
@@ -446,6 +448,8 @@ class Handler(BaseHTTPRequestHandler):
             hits = [src_video(t, y) for t, y in SRC_FILMS if low and low in t.lower()]
             if low and low in "the general (1926)":
                 hits.append(src_folder("The General (1926)", "film/general"))
+            if low and low in SHOW[1].lower():  # a show Jellyfin has already
+                hits.append(src_folder(SHOW[1], "show") | {"jf_id": SHOW[0]})
             return self.json([{"section": "Films", "items": hits}] if hits else [])
         if p == "/api/recs":
             return self.json({"category": "worth_the_hype", "label": "Worth the hype on your apps",
@@ -506,7 +510,8 @@ class Handler(BaseHTTPRequestHandler):
                 line = line[1:]
             POLLED[0] = t
             state = lambda n: "searching" if n == 0 else "queued"  # noqa: E731
-            return self.json([{"id": i, "state": "done", "message": "English subtitles added.", "label": "English", "progress": 100} for i in DONE]
+            return self.json([{"id": i, "state": "none", "message": DOWN_NOTE, "label": "", "progress": 0} for i in FAILED]
+                             + [{"id": i, "state": "done", "message": "English subtitles added.", "label": "English", "progress": 100} for i in DONE]
                              + [{"id": i, "state": state(n), "message": "", "label": "", "progress": 40 if n == 0 else 0} for n, i in enumerate(line)])  # fmt: skip
         if p.startswith("/api/jf/subtitles/") and p.endswith("/find"):  # CC's Find: done at the first check
             item = p.split("/")[4]
@@ -575,6 +580,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path.startswith("/api/jf/subtitles/") and self.path.endswith("/find"):
             item = self.path.split("/")[4]
+            if item == "m2":  # a title whose search fails: the finds say why
+                FAILED.add(item)
+                return self.json({"id": item, "state": "none", "message": DOWN_NOTE, "label": ""})
             if item in LIMITED:
                 return self.json({"id": item, "state": "limit", "message": LIMIT_NOTE, "label": ""})
             FINDING.add(item)

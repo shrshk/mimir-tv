@@ -59,6 +59,9 @@ class Show(BaseModel):
     which_tv: str = Field("", max_length=100)
 
 
+RECENT = 600  # seconds an answer about what Jellyfin has may be shown while a new one is read
+
+
 def router(
     catalogs: Catalogs,
     jf: Jellyfin,
@@ -117,14 +120,56 @@ def router(
             raise HTTPException(502, str(e)) from e
 
     known: dict[str, tuple[float, dict]] = {}  # Jellyfin's answer per provider, reused for a few seconds
+    links: dict[str, tuple[int, list[str]]] = {}  # a .strm file -> when it was written and the links in it
+    asking: dict[str, threading.Lock] = {}  # one reading of a provider's titles at a time
+
+    def links_in(path: Path) -> list[str]:
+        """The provider's links in a .strm file, read again only when the file changed (a catalogue has 32,000)."""
+        try:
+            written = path.stat().st_mtime_ns
+            hit = links.get(str(path))
+            if not hit or hit[0] != written:
+                query = urlsplit(path.read_text().strip()).query
+                hit = links[str(path)] = (written, parse_qs(query).get("path", []))
+            return hit[1]
+        except OSError:
+            return []
 
     def in_jellyfin(entry: dict) -> dict[str, str]:
         """What Jellyfin has now of this provider, by link: its item id. Asked, not assumed, so something removed in
         Jellyfin shows as not added. Videos are matched through their .strm files, shows through their followed
-        folder."""
+        folder. Reading a whole catalogue takes seconds: an answer up to RECENT old is used while a new one is read."""
         hit = known.get(entry["id"])
-        if hit and time.monotonic() - hit[0] < 10:
+        age = time.monotonic() - hit[0] if hit else RECENT
+        if hit and age < 10:
             return hit[1]
+        lock = asking.setdefault(entry["id"], threading.Lock())
+        if hit and age < RECENT:
+            if lock.acquire(blocking=False):
+                threading.Thread(target=read_again, args=(entry, lock), daemon=True).start()
+            return hit[1]
+        with lock:
+            now = known.get(entry["id"])
+            if now and now is not hit:
+                return now[1]  # read while this one waited
+            return ask_jellyfin(entry)
+
+    def read_again(entry: dict, lock: threading.Lock) -> None:
+        try:
+            ask_jellyfin(entry)
+        finally:
+            lock.release()
+
+    def warm() -> None:
+        """Every provider's titles, read before the first search needs them."""
+        for listed_one in listing(catalogs):
+            found = catalogs.get(listed_one["id"])
+            if found:
+                in_jellyfin(found[0])
+
+    api.warm = warm
+
+    def ask_jellyfin(entry: dict) -> dict[str, str]:
         if not media_ready():
             return {}
         shows = {safe(title): url for title, url in followed(roots(media_root, entry["id"])["shows"]).items()}
@@ -133,8 +178,8 @@ def router(
             for library in libraries(entry).values():
                 for it in jf.library_items(library):
                     path = Path(it.get("Path") or "")
-                    if path.suffix == ".strm" and path.is_file():
-                        for url in parse_qs(urlsplit(path.read_text().strip()).query).get("path", []):
+                    if path.suffix == ".strm":
+                        for url in links_in(path):
                             have[url] = it["Id"]
                     elif it.get("Type") == "Series" and path.name in shows:
                         have[shows[path.name]] = it["Id"]

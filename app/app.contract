@@ -497,6 +497,8 @@ component App
   state findsTick = 0
   resource finds = loadFinds(base, findsTick) when base != "" and not friend and (isTitle(top(nav).name) or isShow(top(nav).name)) as shape SubFind[] else empty()
   mutation pageFind as shape SubFind refreshes finds
+  // Why the last Find CC asked for here ended with nothing: said under the page's buttons.
+  derive findTrouble = pending(pageFind) ? "" : failed(pageFind) ? "mimir-tv didn't answer. Try again." : match pageFind { case some(r) => finds.filter(x => x.id == r.id and (x.state == "none" or x.state == "limit")).map(x => x.message).join(""), case none => "" }
   derive findsActive = finds.filter(x => x.state == "searching" or x.state == "syncing" or x.state == "queued").length > 0
   derive canFind = ccTracks.length == 0 and not friend and playing.id != "" and not playing.live and not failed(ccTracks)
   resource upNext = loadNext(base, playing.id) when isPlayer(top(nav).name) and playing.id != "" as shape NextUp else empty()
@@ -1457,6 +1459,9 @@ component App
                               if device.platform == "ios"
                                 cast-button
                               GoogleLink(href=series.google, testId="show-google")
+                          if findTrouble != ""
+                            text findTrouble font="-exact-footnote" color="-exact-secondary-label" testId="show-cc-note"
+                              padding-left=16 padding-right=16
                           if series.desc != ""
                             text series.desc padding-left=16 padding-right=16 testId="show-desc"
                           if series.seasons.length > 1
@@ -1794,6 +1799,8 @@ component App
                             GoogleLink(href=page.google, testId="google")
                           if tvNote != ""
                             text tvLine font="-exact-footnote" color="-exact-secondary-label" testId="tv-note"
+                          if findTrouble != ""
+                            text findTrouble font="-exact-footnote" color="-exact-secondary-label" testId="title-cc-note"
                         text page.desc testId="desc" padding-left=16 padding-right=16
                         if page.people.length > 0
                           text "Cast & crew" role="heading" aria-level=3 font="-exact-title3" padding-left=16 padding-right=16
@@ -1925,7 +1932,8 @@ component Poster
           text-overflow="ellipsis"
 
 
-// A stream source's poster: a folder opens its listing; a video Jellyfin has opens its title page; any other plays,
+// A stream source's poster: a show Jellyfin has opens its page there (Play, My list, CC, the TV), any other folder its
+// listing; a video Jellyfin has opens its title page; any other plays,
 // added to Jellyfin as it starts. page, show and showTitle say where it was found ("-": nowhere in particular).
 component SourcePoster
   props
@@ -1948,7 +1956,8 @@ component SourcePosterLink
     showTitle: string
     testId: string
   view
-    link href=(card.kind == "folder" ? path("folder", card.node, show == "-" ? card.node : show)
+    link href=(card.kind == "folder" and card.jf_id != "" ? path("show", card.jf_id)
+      : card.kind == "folder" ? path("folder", card.node, show == "-" ? card.node : show)
       : card.jf_id != "" ? path("title", card.jf_id)
       : path("sourcePlayer", card.p, card.url, card.title, page, show, showTitle))
       testId=testId aria-label=card.title max-width="100%" min-width=0 flex-shrink=0 scroll-snap-align="start"

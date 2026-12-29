@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import shutil
+import threading
 import time
 from urllib.parse import unquote, parse_qs, quote, urlsplit
 
@@ -223,6 +224,28 @@ def test_search_answers_while_macos_blocks_the_media_folder(home, cat, tmp_path,
     rows = c.get("/api/p/tv1/home").json()
     assert [(i["title"], i["jf_id"]) for i in rows[0]["items"]] == [("Heat (1995)", ""), ("Up (2009)", "")]
     assert c.get("/api/p/tv1/search", params={"q": "heat"}).status_code == 200
+
+
+def test_search_does_not_wait_while_jellyfin_lists_its_titles_again(home, cat, tmp_path, monkeypatch):
+    jf, slow, asked, go = FakeJellyfin(), [False], threading.Event(), threading.Event()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if slow[0]:
+            asked.set()
+            go.wait(5)
+        return jf.handler(request)
+
+    c = app(home, tmp_path, Jellyfin("http://jf", "key", transport=httpx.MockTransport(handler)))
+    c.post("/api/p/tv1/jellyfin/video", json={"url": MOVIE, "title": "Heat (1995)"})
+    marked = lambda: [i["jf_id"] for i in c.get("/api/p/tv1/home").json()[0]["items"]]
+    assert marked() == ["strm:Heat (1995)", ""]
+    clock = time.monotonic
+    monkeypatch.setattr("mimir_tv.catalog_routes.time.monotonic", lambda: clock() + 60)  # the answer is a minute old
+    slow[0] = True
+    began = clock()
+    assert marked() == ["strm:Heat (1995)", ""] and clock() - began < 3
+    assert asked.wait(3)  # and the new answer is on its way
+    go.set()
 
 
 def test_routes_browse_play_and_add_to_jellyfin(home, cat, tmp_path, monkeypatch):

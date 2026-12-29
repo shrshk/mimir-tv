@@ -658,20 +658,20 @@ def main() -> None:
     routers.append(providers_router(iptv, allowed))
     # A provider plugin's pages, the resolver its .strm files point at, and the hourly jobs.
     start_resolver(catalogs, port, jf=jf, shows_root=lambda pid: roots(media_root, pid)["shows"])
-    routers.append(
-        catalog_router(
-            catalogs,
-            jf,
-            kodi,
-            media_root,
-            resolver,
-            data / "thumbs",
-            open_app,
-            play_app=play_app,
-            tvs=tvs,
-            media_ready=lambda: access.ready("media"),
-        )
+    catalogue = catalog_router(
+        catalogs,
+        jf,
+        kodi,
+        media_root,
+        resolver,
+        data / "thumbs",
+        open_app,
+        play_app=play_app,
+        tvs=tvs,
+        media_ready=lambda: access.ready("media"),
     )
+    routers.append(catalogue)
+    threading.Thread(target=catalogue.warm, daemon=True).start()  # so the first search doesn't wait for it
     start_provider_jobs(jobs, catalogs, jf, media_root, resolver, streaming, health)
     connectors = {
         "providers": lambda: listing(catalogs),

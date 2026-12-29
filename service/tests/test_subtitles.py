@@ -401,6 +401,18 @@ def test_a_film_yify_lacks_is_looked_for_on_opensubtitles(tmp_path):
     assert f.start(FILM)["state"] == "done" and len(episodes.asked) == 1  # YIFY's fit: OpenSubtitles not asked
 
 
+def test_a_film_is_still_found_when_the_first_site_is_down_and_says_so_when_nobody_has_it(tmp_path):
+    down = S.Yify(transport=httpx.MockTransport(lambda r: httpx.Response(500)))
+    episodes = Search([srt(LINES)])
+    f, *_ = finder(tmp_path, [], episodes)
+    f.yify = down
+    assert f.start(FILM)["state"] == "done" and episodes.asked == [{"imdb_id": "63350"}]
+    f, *_ = finder(tmp_path, [], Search([]))
+    f.yify = down
+    said = f.start(FILM)
+    assert (said["state"], said["message"]) == ("none", "The subtitle site didn't answer. Try again later.")
+
+
 def test_an_episode_is_found_by_its_series_imdb_id_season_and_number(tmp_path):
     episodes = Search([srt(OTHER), srt(LINES)])
     f, jf, _, yify = finder(tmp_path, [srt(LINES)], episodes)

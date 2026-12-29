@@ -72,6 +72,7 @@ BAD_LOGIN = (
     "(the website takes either; its API only the username)."
 )
 DOWN = "OpenSubtitles didn't answer. Try again later."
+SITE_DOWN = "The subtitle site didn't answer. Try again later."
 RECENT = 8  # finished searches Settings lists
 QUOTA = "Today's subtitle downloads are used up. Find CC works again {}."
 
@@ -261,6 +262,21 @@ class OpenSubtitles:
                 yield text_of(f.content)
         except httpx.HTTPError as e:
             raise Plain(DOWN) from e
+
+
+def either(first: Iterator[str], later: Iterator[str]) -> Iterator[str]:
+    """first's subtitles, then later's. first's site not answering is no reason to stop: only when later has none
+    either is that what went wrong."""
+    failed = False
+    try:
+        yield from first
+    except SubtitleError:
+        failed = True
+    for found in later:
+        failed = False
+        yield found
+    if failed:
+        raise Plain(SITE_DOWN)
 
 
 def imdb_number(imdb: str) -> str:
@@ -602,7 +618,7 @@ class Finder:
             imdb = ids.get("Imdb") or ""
             if imdb:
                 later = account.candidates({"imdb_id": imdb_number(imdb)}) if account else iter(())
-                return chain(yify(imdb), later)  # OpenSubtitles only if YIFY has none that fit
+                return either(yify(imdb), later)  # OpenSubtitles only if YIFY has none that fit
             if not account:
                 return "This film has no IMDb id in Jellyfin; finding it by name needs an OpenSubtitles API key."
             if ids.get("Tmdb"):

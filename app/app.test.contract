@@ -373,6 +373,29 @@ test "a source's film found by search opens its title page, with all its buttons
   clock settle
   expect tree has "found-The General (1926)"
 
+test "a source's show found by search opens Jellyfin's page for it when Jellyfin has it"
+  tap "tab-search"
+  clock settle
+  tap "search"
+  clock settle
+  type "search" "shorts"
+  clock data
+  tap "found-Open Movie Shorts"
+  clock data
+  expect tree has "show-list"
+  expect tree has "play-next"
+  expect tree missing "folder-list"
+
+test "a Find CC that fails says why on the title's page"
+  at "/title/m2"
+  clock data
+  clock +1000
+  clock data
+  tap "title-cc-find"
+  clock data
+  expect tree has "title-cc-none"
+  expect text "title-cc-note" == "The subtitle site didn't answer. Try again later."
+
 test "a source's page that is still loading shows it loads, not the page opened before"
   clock data
   tap "src-Flash Gordon"
