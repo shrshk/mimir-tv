@@ -475,7 +475,7 @@ class Finder:
         tools: Tools,
         source: Callable[[dict], str | None],
         start: Callable[[Callable[[], None]], None] = lambda run: threading.Thread(target=run, daemon=True).start(),
-        wait: float = 20,
+        wait: float = 90,
         opensubtitles: Callable[[], OpenSubtitles | None] = lambda: None,
         choices: Callable[[], dict] = lambda: {"cc_sources": ["yify", "opensubtitles"]},
     ):
@@ -599,7 +599,7 @@ class Finder:
         self.jf.scan(item_id)
         self.set(item_id, "syncing", f"Adding them to the {noun}…", progress=97)
         if not self.appeared(item_id):
-            return self.set(item_id, "none", "The subtitles are saved, but Jellyfin hasn't picked them up yet.")
+            return self.set(item_id, "done", "English subtitles saved. Jellyfin shows them in a few minutes.")
         self.set(item_id, "done", "English subtitles added.", "English")
 
     def search(self, item: dict) -> Iterator[str] | str:

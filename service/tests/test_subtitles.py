@@ -413,6 +413,15 @@ def test_a_film_is_still_found_when_the_first_site_is_down_and_says_so_when_nobo
     assert (said["state"], said["message"]) == ("none", "The subtitle site didn't answer. Try again later.")
 
 
+def test_subtitles_jellyfin_is_slow_to_notice_are_not_a_failure(tmp_path):
+    f, jf, *_ = finder(tmp_path, [srt(LINES)])
+    f.appeared = lambda item_id: False  # still busy when the wait ends
+    said = f.start(FILM)
+    assert (tmp_path / "A Film.en.srt").exists() and jf.refreshed == [FILM]
+    assert said["state"] == "done" and "saved" in said["message"]
+    assert said["label"] == ""  # no track to turn on in the player yet
+
+
 def test_an_episode_is_found_by_its_series_imdb_id_season_and_number(tmp_path):
     episodes = Search([srt(OTHER), srt(LINES)])
     f, jf, _, yify = finder(tmp_path, [srt(LINES)], episodes)
