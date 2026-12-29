@@ -49,7 +49,7 @@ fi
 osascript -e 'tell application "System Events" to make login item at end with properties {path:"/Applications/Jellyfin.app", hidden:true}' >/dev/null 2>&1 || true
 pgrep -qf "Jellyfin.app" || open -g /Applications/Jellyfin.app
 
-"$REPO/scripts/install-mac.sh"
+/bin/bash "$REPO/scripts/install-mac.sh"
 # The rest is in the browser: Jellyfin, your media, your apps, the TV and phones, one step at a time.
 for _ in $(seq 30); do curl -fs -o /dev/null http://127.0.0.1:8723/setup && break; sleep 1; done
 open "http://127.0.0.1:8723/setup"
