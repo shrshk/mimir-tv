@@ -138,8 +138,12 @@ def show_poster(cat: Catalog, show_url: str, folder: Path, http: httpx.Client) -
 
 
 def followed(root: Path) -> dict[str, str]:
-    f = root / FOLLOWED
-    return json.loads(f.read_text()) if f.exists() else {}
+    """The shows followed in this folder. OSError when macOS blocks the folder: read, not exists(), which from
+    Python 3.14 answers False there."""
+    try:
+        return json.loads((root / FOLLOWED).read_text())
+    except FileNotFoundError:
+        return {}
 
 
 def show_folder(root: Path, title: str, show_url: str, cat: Catalog) -> str:
