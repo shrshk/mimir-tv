@@ -50,7 +50,8 @@ On the Mac, in Terminal:
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/shrshk/mimir-tv/main/scripts/get.sh)"
 ```
 
-It installs Homebrew if it is missing (that asks for the Mac's password), puts mimir-tv's code in `~/mimir-tv`, and asks
+It installs Homebrew if it is missing (that asks for the Mac's password; an Intel Mac, which Homebrew no longer
+supports, gets Apple's command line tools and each app's own download instead), puts mimir-tv's code in `~/mimir-tv`, and asks
 once before installing uv (runs mimir-tv) and Jellyfin. Then it starts Jellyfin and mimir-tv at login and opens the Setup page, `http://127.0.0.1:8723/setup`. Running it again is safe.
 
 The top of the Setup page lists what this Mac has (Homebrew, uv, Jellyfin, Tailscale), with an Install button for

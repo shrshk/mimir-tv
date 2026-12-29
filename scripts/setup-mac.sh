@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # A new Mac: Jellyfin and mimir-tv, started at login, then setup in the browser. scripts/get.sh runs this; from a
-# clone, run it yourself. Safe to run again: it keeps what is already set up. Needs Homebrew (https://brew.sh). It
-# asks once before installing anything (the Setup page, /setup, shows the same list in the browser).
+# clone, run it yourself. Safe to run again: it keeps what is already set up. Needs Homebrew (https://brew.sh), except
+# on an Intel Mac, which Homebrew no longer supports: uv and Jellyfin come from their own sites there. It asks once
+# before installing anything (the Setup page, /setup, shows the same list in the browser).
 set -euo pipefail
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 
-command -v brew >/dev/null || { echo "Install Homebrew first: https://brew.sh" >&2; exit 1; }
+[ "$(uname -m)" = x86_64 ] && INTEL=1 || INTEL=
+[ -n "$INTEL" ] || command -v brew >/dev/null || { echo "Install Homebrew first: https://brew.sh" >&2; exit 1; }
 UV= JELLYFIN=
 command -v uv >/dev/null || UV=1
 [ -d /Applications/Jellyfin.app ] || JELLYFIN=1
@@ -18,14 +20,31 @@ if [ -n "$UV$JELLYFIN" ]; then
   case "$yes" in y|Y|yes) ;; *) echo "Nothing installed. Run this again when ready." >&2; exit 1 ;; esac
 fi
 if [ -n "$UV" ]; then
-  # Homebrew has no ready-made uv for Intel Macs and would build it from source; uv's own installer has one.
-  if [ "$(uname -m)" = x86_64 ]; then
+  if [ -n "$INTEL" ]; then
     curl -LsSf https://astral.sh/uv/install.sh | sh
   else
     brew install uv
   fi
 fi
-[ -z "$JELLYFIN" ] || brew install --cask jellyfin
+# Jellyfin's own download for Intel Macs, copied in only when macOS accepts its signature.
+jellyfin_intel() {
+  local site=https://repo.jellyfin.org/files/server/macos/latest-stable/amd64/ tmp dmg ok=
+  tmp=$(mktemp -d)
+  dmg=$(curl -fsSL "$site" | grep -oE 'jellyfin_[0-9.]+-amd64\.dmg' | head -1)
+  [ -n "$dmg" ] || { echo "No Jellyfin download found at $site" >&2; return 1; }
+  echo "Downloading Jellyfin ($dmg)"
+  curl -fL --progress-bar -o "$tmp/jellyfin.dmg" "$site$dmg"
+  hdiutil attach -quiet -nobrowse -readonly -mountpoint "$tmp/disk" "$tmp/jellyfin.dmg"
+  if spctl --assess --type execute "$tmp/disk/Jellyfin.app"; then
+    ditto "$tmp/disk/Jellyfin.app" /Applications/Jellyfin.app && ok=1
+  fi
+  hdiutil detach -quiet "$tmp/disk" || true
+  rm -f "$tmp/jellyfin.dmg"
+  [ -n "$ok" ] || { echo "Jellyfin was not installed: macOS did not accept the download, or it could not be copied." >&2; return 1; }
+}
+if [ -n "$JELLYFIN" ]; then
+  if [ -n "$INTEL" ]; then jellyfin_intel; else brew install --cask jellyfin; fi
+fi
 # Jellyfin starts at login and now.
 osascript -e 'tell application "System Events" to make login item at end with properties {path:"/Applications/Jellyfin.app", hidden:true}' >/dev/null 2>&1 || true
 pgrep -qf "Jellyfin.app" || open -g /Applications/Jellyfin.app

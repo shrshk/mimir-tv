@@ -2,9 +2,11 @@
 to get it. Nothing is installed without a yes: the Setup page (/setup) shows the list and installs one part only
 when its button is pressed and confirmed, and only from the Mac itself (installing software is not something a
 phone on the tailnet may start). Homebrew needs the Mac's password, so its line only tells how. The checks and the
-installer are jobkit's (shared by the mimir apps); this file adds Jellyfin and the routes.
+installer are jobkit's (shared by the mimir apps); this file adds Jellyfin and the routes. Homebrew no longer
+supports Intel Macs: there each part is a link to its own download, and Homebrew is not in the list.
 """
 
+import platform
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -14,6 +16,12 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from jobkit import prereqs as shared
 
+OWN_DOWNLOAD = {
+    "uv": "https://docs.astral.sh/uv/getting-started/installation/",
+    "jellyfin": "https://jellyfin.org/downloads/macos",
+    "rclone": "https://rclone.org/downloads/",
+    "tailscale": "https://tailscale.com/download/mac",
+}
 PAGE = Path(__file__).parent / "static" / "setup.html"
 
 
@@ -39,7 +47,12 @@ def parts(jellyfin_url: str) -> list[shared.Part]:
     )
     rclone = shared.rclone()
     rclone.optional = True  # only for the off-site copy of the backups
-    return [shared.brew(), shared.uv(), jellyfin, rclone, shared.tailscale(optional=True)]
+    needed = [shared.uv(), jellyfin, rclone, shared.tailscale(optional=True)]
+    if platform.machine() != "x86_64":
+        return [shared.brew(), *needed]
+    for part in needed:
+        part.install, part.link = [], OWN_DOWNLOAD[part.key]
+    return needed
 
 
 def from_this_mac(request: Request) -> bool:

@@ -9,11 +9,12 @@ from jobkit import prereqs as shared
 from mimir_tv import prereqs
 
 
-def setup(monkeypatch, have: set[str]):
+def setup(monkeypatch, have: set[str], chip: str = "arm64"):
     """A Mac with only `have` on it (brew, uv); Jellyfin not answering; Tailscale connected."""
     monkeypatch.setattr(shared, "which", lambda name: f"/opt/homebrew/bin/{name}" if name in have else None)
     monkeypatch.setattr(shared, "tailscale_cli", lambda: "/opt/homebrew/bin/tailscale")
     monkeypatch.setattr(shared, "tailscale_status", lambda: {"BackendState": "Running"})
+    monkeypatch.setattr(prereqs.platform, "machine", lambda: chip)
     ran = []
 
     def runner(cmd):
@@ -60,3 +61,11 @@ def test_nothing_installs_before_homebrew(monkeypatch):
     c, ran = setup(monkeypatch, set())
     assert c.post("/api/prereqs/jellyfin/install").json()["detail"] == "Install Homebrew first"
     assert ran == []
+
+
+def test_an_intel_mac_gets_links_and_no_homebrew(monkeypatch):
+    c, ran = setup(monkeypatch, {"uv"}, chip="x86_64")
+    parts = {p["key"]: p for p in c.get("/api/prereqs").json()["parts"]}
+    assert "brew" not in parts and not any(p["install"] for p in parts.values())
+    assert parts["jellyfin"]["link"].startswith("https://jellyfin.org/")
+    assert c.post("/api/prereqs/jellyfin/install").status_code == 404 and ran == []
