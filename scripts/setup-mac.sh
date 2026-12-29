@@ -45,8 +45,20 @@ jellyfin_intel() {
 if [ -n "$JELLYFIN" ]; then
   if [ -n "$INTEL" ]; then jellyfin_intel; else brew install --cask jellyfin; fi
 fi
-# Jellyfin starts at login and now.
-osascript -e 'tell application "System Events" to make login item at end with properties {path:"/Applications/Jellyfin.app", hidden:true}' >/dev/null 2>&1 || true
+# Jellyfin starts at login and now. A launch agent, not a login item: macOS asks for a permission to make those, and
+# without it Jellyfin would not come back after a restart.
+mkdir -p "$HOME/Library/LaunchAgents"
+cat > "$HOME/Library/LaunchAgents/dev.mimir-tv.jellyfin.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.mimir-tv.jellyfin</string>
+  <key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-g</string><string>/Applications/Jellyfin.app</string></array>
+  <key>RunAtLoad</key><true/>
+</dict>
+</plist>
+EOF
 pgrep -qf "Jellyfin.app" || open -g /Applications/Jellyfin.app
 
 /bin/bash "$REPO/scripts/install-mac.sh"
