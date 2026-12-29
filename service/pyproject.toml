@@ -10,6 +10,9 @@ dependencies = [
     "adb-shell==0.4.4",
     "rsa>=4.9",
     "cryptography>=46",
+    # 48 is the last with a ready-made Intel Mac build. Its known issues are in PKCS#7 and certificate checks; the
+    # vault uses AES-GCM only.
+    "cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     "jobkit",
     "qrcode>=8",
     "pillow>=13.0.0",

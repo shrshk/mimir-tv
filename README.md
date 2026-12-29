@@ -33,12 +33,11 @@ you have.
 ## Quick start (a new Mac)
 
 ```sh
-git clone https://github.com/shrshk/mimir-tv && cd mimir-tv
-scripts/setup-mac.sh
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/shrshk/mimir-tv/main/scripts/get.sh)"
 ```
 
 Step by step, from a new Tailscale account to Wholphin on the TV, with or without a domain:
-[docs/setup.md](docs/setup.md). In short: it installs uv and Jellyfin (Homebrew), starts mimir-tv at login (`scripts/install-mac.sh`) and opens the
+[docs/setup.md](docs/setup.md). In short: it installs Homebrew, uv and Jellyfin, starts mimir-tv at login (`scripts/install-mac.sh`) and opens the
 Setup page (`http://127.0.0.1:8723/setup`): what the Mac needs, then one step at a time, each skippable except
 Jellyfin:
 
@@ -68,7 +67,7 @@ passwords.
 
 | Command | What it does |
 |---|---|
-| `scripts/setup-mac.sh` | Everything above, on a new Mac (asks before installing anything) |
+| `scripts/setup-mac.sh` | Everything above, from a clone (the line above runs it; asks before installing anything) |
 | `/setup` in the browser | What this Mac needs (Homebrew, uv, Jellyfin, Tailscale), with an Install button that works only on the Mac itself and asks first; then setup one step at a time |
 | `/settings` in the browser | What works (✓/✗ with the fix) and every setting: Jellyfin, providers, your apps, TVs (pair each), Kodi, phones |
 | `scripts/restore-mac.sh <backup>` | Puts a nightly backup back (asks first; keeps what is there as *.before-restore) |

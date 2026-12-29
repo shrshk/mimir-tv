@@ -19,12 +19,11 @@ You choose what goes in. **Streams only** (no videos of your own) skips "Your me
 
 ## Before you start
 
-- **A Mac that stays on**, at home, on the home Wi-Fi (Apple Silicon works best: Jellyfin uses its hardware video).
+- **A Mac that stays on**, at home, on the home Wi-Fi (Apple Silicon works best; Intel Macs are losing support in the parts it uses).
   System Settings → Energy (or Battery → Options on a laptop): prevent automatic sleeping, and start up after a
   power failure where offered.
 - **Disk**: a few GB for Jellyfin's data. A provider's catalogue is `.strm` files, a few KB each; your own videos
   take what they take.
-- **[Homebrew](https://brew.sh)** on the Mac.
 - **A Tailscale account** (the free plan is enough). One account is one tailnet: every device signed in to it can
   reach the Mac; nothing else can.
 - Optional:
@@ -48,12 +47,11 @@ The TVs do not need Tailscale: they use the home Wi-Fi.
 On the Mac, in Terminal:
 
 ```sh
-git clone https://github.com/shrshk/mimir-tv && cd mimir-tv
-scripts/setup-mac.sh
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/shrshk/mimir-tv/main/scripts/get.sh)"
 ```
 
-It asks before installing anything: uv (runs mimir-tv) and Jellyfin, both with Homebrew. Then it starts Jellyfin and
-mimir-tv at login and opens the Setup page, `http://127.0.0.1:8723/setup`. Running it again is safe.
+It installs Homebrew if it is missing (that asks for the Mac's password), puts mimir-tv's code in `~/mimir-tv`, and asks
+once before installing uv (runs mimir-tv) and Jellyfin. Then it starts Jellyfin and mimir-tv at login and opens the Setup page, `http://127.0.0.1:8723/setup`. Running it again is safe.
 
 The top of the Setup page lists what this Mac has (Homebrew, uv, Jellyfin, Tailscale), with an Install button for
 what is missing. Install works only on the Mac itself, and asks first.
