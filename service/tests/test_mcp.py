@@ -133,6 +133,7 @@ def test_whats_on_tv_names_the_app_in_front(tmp_path, monkeypatch):
 
 def test_the_token_is_made_once_and_only_the_owner_can_read_it(tmp_path):
     path = tmp_path / "mcp-token"
+    path = path.parent / "new" / "mimir-tv" / path.name  # a new Mac: the settings folder is not there yet
     first = mcp_token(path)
     assert len(first) >= 40 and mcp_token(path) == first
     assert path.stat().st_mode & 0o777 == 0o600

@@ -63,5 +63,14 @@ pgrep -qf "Jellyfin.app" || open -g /Applications/Jellyfin.app
 
 /bin/bash "$REPO/scripts/install-mac.sh"
 # The rest is in the browser: Jellyfin, your media, your apps, the TV and phones, one step at a time.
-for _ in $(seq 30); do curl -fs -o /dev/null http://127.0.0.1:8723/setup && break; sleep 1; done
-open "http://127.0.0.1:8723/setup"
+for _ in $(seq 60); do
+  if curl -fs -o /dev/null http://127.0.0.1:8723/setup; then
+    echo "mimir-tv is running: http://127.0.0.1:8723/setup"
+    open "http://127.0.0.1:8723/setup"
+    exit 0
+  fi
+  sleep 1
+done
+echo "mimir-tv did not start. The last lines of ~/Library/Logs/mimir-tv.log:" >&2
+tail -5 "$HOME/Library/Logs/mimir-tv.log" >&2 || true
+exit 1

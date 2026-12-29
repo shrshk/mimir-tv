@@ -45,11 +45,11 @@ if [ -f "$PLUGINS" ]; then
     WITH+=(--with "${p/#\~/$HOME}")
   done < "$PLUGINS"
 fi
-# The versions in uv.lock, the ones it is tested with, not whatever is newest today. Not jobkit's (git): a
+# The versions in uv.lock and the Python it is tested with, not whatever is newest today. Not jobkit's (git): a
 # plugin may bring its own copy.
 PINS=$(mktemp)
 uv export --project "$REPO/service" --frozen --no-dev --no-emit-project --no-hashes --quiet | grep -v "git+" > "$PINS"
-uv tool install --force --quiet -c "$PINS" ${WITH[@]+"${WITH[@]}"} "$REPO/service"
+uv tool install --force --quiet --python 3.14 -c "$PINS" ${WITH[@]+"${WITH[@]}"} "$REPO/service"
 rm -f "$PINS"
 mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 # With scripts/build-mac-app.sh run once, mimir-tv starts through its own signed app.

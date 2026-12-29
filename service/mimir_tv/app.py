@@ -743,6 +743,7 @@ def mcp_token(path: Path) -> str:
     if not path.exists():
         old = os.umask(0o077)
         try:
+            path.parent.mkdir(parents=True, exist_ok=True)  # a new Mac has no settings folder yet
             path.write_text(secrets.token_urlsafe(32))
         finally:
             os.umask(old)
