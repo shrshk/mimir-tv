@@ -64,8 +64,8 @@ def test_nothing_installs_before_homebrew(monkeypatch):
 
 
 def test_an_intel_mac_gets_links_and_no_homebrew(monkeypatch):
-    c, ran = setup(monkeypatch, {"uv"}, chip="x86_64")
+    c, ran = setup(monkeypatch, set(), chip="x86_64")
     parts = {p["key"]: p for p in c.get("/api/prereqs").json()["parts"]}
-    assert "brew" not in parts and not any(p["install"] for p in parts.values())
+    assert list(parts) == ["jellyfin", "rclone", "tailscale"] and not any(p["install"] for p in parts.values())
     assert parts["jellyfin"]["link"].startswith("https://jellyfin.org/")
     assert c.post("/api/prereqs/jellyfin/install").status_code == 404 and ran == []

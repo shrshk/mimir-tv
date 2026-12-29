@@ -17,7 +17,6 @@ from fastapi.responses import FileResponse
 from jobkit import prereqs as shared
 
 OWN_DOWNLOAD = {
-    "uv": "https://docs.astral.sh/uv/getting-started/installation/",
     "jellyfin": "https://jellyfin.org/downloads/macos",
     "rclone": "https://rclone.org/downloads/",
     "tailscale": "https://tailscale.com/download/mac",
@@ -47,9 +46,10 @@ def parts(jellyfin_url: str) -> list[shared.Part]:
     )
     rclone = shared.rclone()
     rclone.optional = True  # only for the off-site copy of the backups
-    needed = [shared.uv(), jellyfin, rclone, shared.tailscale(optional=True)]
+    needed = [jellyfin, rclone, shared.tailscale(optional=True)]
     if platform.machine() != "x86_64":
-        return [shared.brew(), *needed]
+        return [shared.brew(), shared.uv(), *needed]
+    # No uv in this list: setup-mac.sh put it in ~/.local/bin, which shared.which() does not look in.
     for part in needed:
         part.install, part.link = [], OWN_DOWNLOAD[part.key]
     return needed
