@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build and sign ~/Applications/mimir-tv.app (mac/launcher.c), which runs the installed mimir-tv: macOS then keeps its
 # permissions under that name and signature, across Python and mimir-tv updates.
-# Needs Xcode's command line tools and a code signing identity (MIMIR_TV_SIGN_ID, else the first one found).
+# Needs Xcode's command line tools and a code signing identity (MIMIR_TV_SIGN_ID, else the first one found). A Mac
+# without one: MIMIR_TV_SIGN_ID=- signs it for this Mac only (macOS asks for the permissions again after a rebuild).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ID="${MIMIR_TV_SIGN_ID:-$(security find-identity -v -p codesigning | awk '/Developer ID Application|Apple Development/{print $2; exit}')}"
