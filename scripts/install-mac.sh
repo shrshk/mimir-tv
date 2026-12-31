@@ -64,6 +64,7 @@ cat > "$PLIST" <<EOF
     <key>ProgramArguments</key><array><string>$RUN</string></array>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
+    <key>SoftResourceLimits</key><dict><key>NumberOfFiles</key><integer>4096</integer></dict>
     <key>StandardOutPath</key><string>$HOME/Library/Logs/mimir-tv.log</string>
     <key>StandardErrorPath</key><string>$HOME/Library/Logs/mimir-tv.log</string>
 </dict>
